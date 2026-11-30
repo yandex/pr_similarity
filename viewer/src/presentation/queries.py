@@ -82,6 +82,7 @@ class Query:
             if task_sort
             else (
                 'score',
+                'token_adjusted',
                 'f1_files',
                 'display_name',
                 'created_at',
@@ -154,6 +155,8 @@ class Query:
                 return displayed_amount(row['cost'])
             if self.sort == 'total_tokens':
                 return displayed_amount(row['tokens']['total'])
+            if self.sort == 'token_adjusted':
+                return row['token_adjusted']['score']
             if self.sort in ('cache_read', 'input', 'output', 'cache_write', 'reasoning'):
                 return displayed_amount(row['tokens'][self.sort])
             if self.sort == 'created_at':

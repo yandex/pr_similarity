@@ -18,7 +18,7 @@ def test_setup_prefixes_keep_generated_model_effort_and_origin(
     page.goto(origin)
     row = page.locator('tr.run-row').filter(has=page.get_by_role('link', name='Agent A', exact=True))
     expect(row.locator('td').nth(3)).to_have_text('openai/Alpha [high]')
-    assert row.locator('td').count() == 12
+    assert row.locator('td').count() == 13
     assert row.locator('td').nth(4).locator('.tag').all_text_contents() == labels
     row.locator('td').nth(3).locator('.tag').focus()
     expect(page.locator('.unified-popover')).to_contain_text('Alpha')

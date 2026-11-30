@@ -919,7 +919,10 @@ class ViewerService:
             mask = sum(1 << i for i, s in enumerate(STATUSES) if s in checked['statuses'])
             metrics = deepcopy(row['aggregates'][mask])
             scores = metrics.pop('scores')
-            metrics['score'] = scores[checked['pr_aggregation'] + '/' + checked['file_aggregation']]
+            adjusted = metrics.pop('token_adjusted')
+            key = checked['pr_aggregation'] + '/' + checked['file_aggregation']
+            metrics['score'] = scores[key]
+            metrics['token_adjusted'] = adjusted[key]
             metrics['selection'] = checked
             return {
                 'run_id': rid,

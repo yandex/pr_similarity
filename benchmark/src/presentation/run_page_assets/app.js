@@ -87,6 +87,23 @@ function scoreView(row, field) {
   const total = row.selected_tasks ?? 1, known = row.scored_tasks ?? (row.scoring_status === 'available' ? 1 : 0);
   return measurement({amount: row[field], known_tasks: known, total_tasks: total}, v => number(v), '', false, 'Score over available tasks');
 }
+function adjustedTitle(row) {
+  const value = row.token_adjusted;
+  const complete = value.complete_token_tasks, partial = value.partial_token_tasks;
+  return [
+    'Token-adjusted score = quality × basket coverage × 2M / (2M + mean tokens per task).',
+    'Quality: ' + number(value.quality) + '; basket coverage: ' + (value.coverage == null ? '—' : number(value.coverage * 100, 0) + '%') + '; mean tokens per task: ' + number(value.tokens_per_task, 0),
+    'Token totals: ' + complete + ' complete, ' + partial + ' partial, of ' + (row.selected_tasks ?? 0) + ' selected tasks.',
+    'Unscored selected tasks lower coverage, so cheap partial work cannot raise the score.',
+    'The 2M reference fixes the quality/token exchange rate; lower spend raises the adjusted score.'
+  ].join('\n');
+}
+function adjustedView(row) {
+  const result = node('span', number(row.token_adjusted.score), 'measurement');
+  if (row.token_adjusted.status !== 'complete') result.append(metricNote(adjustedTitle(row), row.token_adjusted.status === 'partial'));
+  result.title = adjustedTitle(row);
+  return result;
+}
 function durationView(row, median = false) {
   const values = row.time;
   const value = {amount: median ? values.median_seconds : values.total_seconds, known_subtotal: values.known_subtotal_seconds, known_tasks: values.known_tasks, total_tasks: values.total_tasks};
@@ -225,6 +242,7 @@ function runRow(row, position) {
   const breakdown = node('div', null, 'token-breakdown'); breakdown.append(tokensView(row));
   tokens.append(total, breakdown); tr.append(tokens);
   tr.append(numericCell(costView(row, true), costTitle(row), 'run-cost'));
+  tr.append(numericCell(adjustedView(row)));
   return tr;
 }
 function createFilter(group) {
@@ -343,7 +361,7 @@ function basketTable(basket, page) {
   const scroll = node('div', null, 'table-scroll');
   const table = node('table');
   const head = node('thead'); const headings = node('tr');
-  for (const text of ['№', 'Pinned', 'Run', 'Model', 'Setup', 'Date', 'Score', 'F1 files', 'Tasks', 'Median time', 'Tokens', 'Cost']) headings.append(node('th', text));
+  for (const text of ['№', 'Pinned', 'Run', 'Model', 'Setup', 'Date', 'Score', 'F1 files', 'Tasks', 'Median time', 'Tokens', 'Cost', 'Token-adj.']) headings.append(node('th', text));
   head.append(headings); table.append(head);
   const body = node('tbody');
   for (const [index, row] of page.items.entries()) body.append(runRow(row, page.offset + index + 1));
@@ -833,9 +851,9 @@ document.addEventListener('pointerdown',e=>{if(panel&&!panel.hidden&&!panel.cont
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&panel&&!panel.hidden){e.preventDefault();dismissPanel(pinned)}});
 window.addEventListener('scroll',positionPanel,true);window.addEventListener('resize',positionPanel);
 const originalBasket=basketSection;
-basketSection=function(b,page){const section=originalBasket(b,page);const colgroup=node('colgroup');for(const width of [26,34,220,150,88,90,60,65,120,96,140,105]){const col=node('col');col.style.width=width+'px';colgroup.append(col)}section.querySelector('table').prepend(colgroup);const pinHead=section.querySelectorAll('th')[1];pinHead.textContent='★';pinHead.setAttribute('aria-label','Pinned');return section};
+basketSection=function(b,page){const section=originalBasket(b,page);const colgroup=node('colgroup');for(const width of [26,34,220,150,88,90,60,65,120,96,140,105,85]){const col=node('col');col.style.width=width+'px';colgroup.append(col)}section.querySelector('table').prepend(colgroup);const pinHead=section.querySelectorAll('th')[1];pinHead.textContent='★';pinHead.setAttribute('aria-label','Pinned');return section};
 
-const decorateRow=runRow;runRow=function(row,pos){const tr=decorateRow(row,pos);const labels=['Rank','Pinned','Run','Model','Setup','Date','Score','F1 files','Tasks','Median time','Tokens','Cost'];[...tr.cells].forEach((td,i)=>td.dataset.label=labels[i]);return tr;};
+const decorateRow=runRow;runRow=function(row,pos){const tr=decorateRow(row,pos);const labels=['Rank','Pinned','Run','Model','Setup','Date','Score','F1 files','Tasks','Median time','Tokens','Cost','Token-adj.'];[...tr.cells].forEach((td,i)=>td.dataset.label=labels[i]);return tr;};
 
 const descriptionBasket = basketSection;
 basketSection = function(basket, page) {
@@ -1126,10 +1144,13 @@ function buildRunSummary(row) {
  if(row.cost.status==='partial')cost.append(node('p', 'Partial = known subtotal', 'metric-context'));
  cost.append(node('p', 'Final attempts only', 'metric-context'));
  cards.append(wallCard, cost);
+ const adjustedCard = summaryCard('Token-adj.', adjustedView(row));
+ adjustedCard.append(node('p', 'Quality adjusted for token spend', 'metric-context'));
+ cards.append(adjustedCard);
  const tokenDetails=runDisclosure(row,'tokens','Token breakdown');tokenDetails.className='mock-token-details';
  for(const child of [...tokens.children])if(child.matches('.summary-breakdown,.metric-context'))tokenDetails.append(child);
  tokens.append(tokenDetails);
- for(const name of ['Score','F1 files','Tasks','Median time','Total Agent Time','Wall Time','Tokens','Cost'])cards.append(cards.querySelector('[data-metric="'+name+'"]'));
+ for(const name of ['Score','F1 files','Tasks','Median time','Total Agent Time','Wall Time','Tokens','Cost','Token-adj.'])cards.append(cards.querySelector('[data-metric="'+name+'"]'));
  header.append(cards);
  return header;
 }

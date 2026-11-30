@@ -19,6 +19,7 @@
       const mask = statuses.reduce((value,status,index) => value | (selected.includes(status) ? 1 << index : 0), 0);
       const metrics = copy(data.aggregates[mask]);
       metrics.score = metrics.scores[pr+'/'+file]; delete metrics.scores;
+      metrics.token_adjusted = metrics.token_adjusted[pr+'/'+file];
       metrics.selection = {statuses: statuses.filter(s => selected.includes(s)), pr_aggregation:pr,file_aggregation:file};
       return {...copy(data.run), ...metrics};
     }

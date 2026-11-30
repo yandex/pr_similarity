@@ -158,6 +158,7 @@ def test_catalogue_filters_pinned_expansion_and_task_statuses(
         'Median time',
         'Tokens',
         'Cost',
+        'Token-adj.',
     ]
     row = page.locator('tr.run-row').filter(has=page.get_by_role('link', name='Agent A', exact=True))
     assert row.locator('td').nth(3).inner_text() == 'openai/Alpha [high]'
@@ -737,7 +738,7 @@ def test_known_model_without_effort_has_no_brackets_or_effort_cell(
     page.get_by_role('link', name='No effort', exact=True).wait_for()
     row = page.locator('tr.run-row').filter(has=page.get_by_role('link', name='No effort', exact=True))
     assert row.locator('td').nth(3).inner_text() == 'openai/no-effort'
-    assert row.locator('td').count() == 12
+    assert row.locator('td').count() == 13
     assert 'effort' not in app.state.service.run(report['run']['id'])['tag_groups']
     assert page.locator('#filter-effort').count() == 0
     assert errors == []

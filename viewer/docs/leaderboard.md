@@ -31,6 +31,11 @@ Completely unknown measurements remain a dash; measured zero remains zero.
 Hover over or focus a task's Score to see its percentage weight in the run score
 and its contribution in score points. For example, a task scoring 0.400 with a
 25% weight contributes 0.100 to the run score.
+The catalogue and run page also show a **Token-adj.** score. It discounts the run
+score by measured token spend and by the share of the basket that produced a
+score, so a cheap run that leaves tasks unscored cannot outrank a complete one.
+Compare it only within the same basket and model; hover for quality, coverage,
+token totals and partial-data status.
 Score and time also mark incomplete coverage. Repriced cost is an API-equivalent estimate;
 native zero with OAuth is not measured API cost, and API-key zero can indicate
 missing model pricing configuration. A timeout may still have a scored diff.

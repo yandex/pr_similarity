@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- Add a token-adjusted run score to the viewer, catalogue and standalone HTML.
+  Quality is discounted by scored coverage and by measured token spend, so a
+  cheap run that leaves tasks unscored cannot outrank a complete run. Unknown
+  usage stays unavailable and known subtotals from incomplete attempts stay partial.
+
 ## 0.3.5.4
 
 - Show each task's weight and contribution to the run score in the Task Score

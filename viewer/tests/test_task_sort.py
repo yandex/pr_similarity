@@ -11,7 +11,7 @@ from test_api import client as client
 from test_api import create_user
 from test_metrics import task
 from viewer.models.evidence import TripletIndex
-from viewer.presentation.queries import TaskQuery, public_task
+from viewer.presentation.queries import Query, TaskQuery, public_task
 from viewer.util import digest, json_bytes, parse_json
 from viewer.validation.archive import validate_archive
 from viewer.validation.basket_sources import task_identity
@@ -25,6 +25,19 @@ __all__ = [
     'test_global_sort_before_pagination_default_order_and_report_binding',
     'test_same_report_overwrite_with_new_triplets_is_a_new_publication',
 ]
+
+
+def test_catalogue_sorts_by_token_adjusted_with_unknown_last() -> None:
+    """Verify the token-adjusted catalogue sort keeps unknown values last."""
+
+    def row(rid: str, value: float | None) -> dict:
+        """Build only the fields the catalogue sort reads."""
+        return {'run_id': rid, 'created_at': '2026-01-01T00:00:00Z', 'token_adjusted': {'score': value}}
+
+    rows = [row('unknown', None), row('low', 0.1), row('high', 0.4)]
+    for direction, expected in (('desc', ['high', 'low', 'unknown']), ('asc', ['low', 'high', 'unknown'])):
+        query = Query(QueryParams('sort=token_adjusted&direction=' + direction))
+        assert [item['run_id'] for item in query.sorted(rows)] == expected
 
 
 @pytest.mark.parametrize('key', ['score', 'total_tokens', 'time'])

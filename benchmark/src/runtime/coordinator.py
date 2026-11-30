@@ -53,6 +53,7 @@ from benchmark.persistence.storage import run_lock, sha256, utc_now, write_json
 from benchmark.presentation.inference import build_inference
 from benchmark.presentation.progress import MODES
 from benchmark.presentation.result import pending_task, summary
+from benchmark.presentation.run_metrics import aggregate as run_aggregate
 from benchmark.pricing.operations import apply_pricing, freeze_pricing
 from benchmark.pricing.policy import PricingPolicy, load_policy
 from benchmark.runtime.attempt import AttemptExecutor, run_attempt
@@ -722,6 +723,18 @@ class Coordinator:
         self.command.message(
             f'Scored {metrics.scored_tasks}/{len(self.report.tasks)}; LCpr_LCf={metrics.LCpr_LCf_mlp}.'
         )
+        token_adjusted = run_aggregate(self.report.tasks)['token_adjusted']
+        if token_adjusted['score'] is not None:
+            self.command.message(
+                f"Token-adjusted (LCpr/LCf, default statuses)={token_adjusted['score']:.4f}; "
+                f"quality={token_adjusted['quality']:.4f}; coverage={token_adjusted['coverage']:.2f}; "
+                f"tokens/task={token_adjusted['tokens_per_task']:.0f}; status={token_adjusted['status']}."
+            )
+        else:
+            self.command.message(
+                'Token-adjusted (LCpr/LCf, default statuses): unavailable; '
+                f"token totals complete for {token_adjusted['complete_token_tasks']} selected tasks."
+            )
         self.command.message(final_summary(self.report))
         self.command.message(spend_summary(self.report.costs.all_attempts))
         quota_stopped = self.fatal is not None and self.fatal.code == 'provider_quota_exhausted'

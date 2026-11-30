@@ -76,6 +76,11 @@ def test_partial_usage_and_selected_price_match_public_viewer(tmp_path: Path, mo
     assert expected['tokens']['total']['total_requests'] == 4
     assert expected['cost']['amount'] is None
     assert expected['cost']['known_subtotal'] == 0.0001518
+    adjusted = selected['token_adjusted']['LCpr/LCf']
+    assert adjusted['status'] == 'partial'
+    assert adjusted['tokens_per_task'] == 48
+    assert adjusted['complete_token_tasks'] == 0
+    assert adjusted['partial_token_tasks'] == 1
     actual = _public_viewer_projection(archive, tmp_path)
     assert actual['run'] == actual['task'] == expected
     assert before == {path: path.read_bytes() for path in protected}

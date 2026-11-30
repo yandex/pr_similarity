@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from viewer.models.report import ReportInference, ReportInfra, ReportTask, ReportTelemetryApiEquivalent
 from viewer.presentation.inference import build_inference
+from viewer.presentation.measurements import Measurement
 from viewer.presentation.metrics import (
     STATUSES,
     aggregate,
@@ -16,6 +17,7 @@ from viewer.presentation.metrics import (
     task_status,
 )
 from viewer.presentation.queries import public_task
+from viewer.presentation.task_measurements import TaskMeasurements
 
 
 def task(
@@ -147,6 +149,67 @@ def test_median_known_times_not_retries_or_setup() -> None:
     assert aggregate(rows[:2])['time']['median_seconds'] == 1.5
 
 
+def test_token_adjusted_discounts_quality_by_measured_spend() -> None:
+    """Verify the token-adjusted score applies the frozen reference spend."""
+    a, b = task(score=0.4), task(score=0.6)
+    a.telemetry.tokens.total, b.telemetry.tokens.total = 1_000_000, 3_000_000
+    adjusted = aggregate([a, b])['token_adjusted']
+    assert adjusted['status'] == 'complete'
+    assert adjusted['coverage'] == 1
+    assert adjusted['tokens_per_task'] == 2_000_000
+    assert adjusted['complete_token_tasks'] == 2
+    assert adjusted['partial_token_tasks'] == 0
+    assert adjusted['score'] == pytest.approx(0.5 * 2_000_000 / (2_000_000 + 2_000_000))
+
+
+def test_token_adjusted_coverage_blocks_cheap_partial_runs() -> None:
+    """Skipping tasks cannot raise efficiency above a complete run."""
+    skipped, cheap = task('fail', score=1), task(score=1)
+    cheap.telemetry.tokens.total = 500_000
+    complete = [task(score=1), task(score=1)]
+    for row in complete:
+        row.telemetry.tokens.total = 500_000
+    partial = aggregate([skipped, cheap])['token_adjusted']
+    assert partial['coverage'] == 0.5
+    assert partial['score'] == pytest.approx(0.5 * 2_000_000 / 2_500_000)
+    assert aggregate(complete)['token_adjusted']['score'] == pytest.approx(2_000_000 / 2_500_000)
+    assert aggregate(complete)['token_adjusted']['score'] > partial['score']
+
+
+def test_token_adjusted_reports_unknown_and_partial_totals() -> None:
+    """Verify unknown totals stay unavailable and missing totals make the result partial."""
+    a, b = task(score=0.5), task(score=0.5)
+    assert aggregate([a, b])['token_adjusted']['status'] == 'unavailable'
+    a.telemetry.tokens.total = 1_000_000
+    adjusted = aggregate([a, b])['token_adjusted']
+    assert adjusted['status'] == 'partial'
+    assert adjusted['complete_token_tasks'] == 1
+    assert adjusted['partial_token_tasks'] == 0
+    assert adjusted['tokens_per_task'] == 1_000_000
+    a.telemetry.tokens.total = None
+    assert aggregate([a, b])['token_adjusted']['score'] is None
+
+
+def test_token_adjusted_uses_measured_subtotals_for_partial_usage() -> None:
+    """Known partial usage stays partial and is used instead of the absent report total."""
+    row = task(score=0.6)
+    row.telemetry.tokens.total = None
+    measurement = Measurement(subtotal=1_000_000, known=True, complete=False, known_requests=3, total_requests=4)
+    categories = ('cache_read', 'input', 'output', 'cache_write', 'reasoning', 'total')
+    measurements = {
+        row.id: TaskMeasurements(
+            tokens={category: measurement for category in categories},
+            cost=Measurement(subtotal=0, known=False, complete=False),
+            cost_source='opencode',
+        )
+    }
+    adjusted = aggregate([row], measurements=measurements)['token_adjusted']
+    assert adjusted['status'] == 'partial'
+    assert adjusted['partial_token_tasks'] == 1
+    assert adjusted['tokens_per_task'] == 1_000_000
+    assert adjusted['score'] == pytest.approx(0.6 * 2_000_000 / 3_000_000)
+
+
 def test_tags_are_ordered_literal_and_pinned_independent() -> None:
     """Verify tags are ordered literal and pinned independent."""
     tags = ['model: A', 'effort: high', 'setup:x', 'sys:pinned', 'Model: B', 'model: A', 'model: ']
@@ -163,6 +226,7 @@ def test_catalogue_snapshot_matches_every_selection() -> None:
             for file in ('Mf', 'LCf'):
                 expected = aggregate(rows, statuses, pr, file)
                 assert snapshot[mask]['scores'][pr + '/' + file] == expected['score']
+                assert snapshot[mask]['token_adjusted'][pr + '/' + file] == expected['token_adjusted']
                 for key in ('f1_files', 'cost', 'tokens', 'time', 'selected_tasks', 'scored_tasks'):
                     assert snapshot[mask][key] == expected[key]
 

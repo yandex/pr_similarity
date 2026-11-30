@@ -361,10 +361,23 @@ task's share of the total weight across selected, scored tasks. Its contribution
 is that share multiplied by the task score under the selected file aggregation.
 Both values are rounded only for display.
 
+Runs also publish a `token_adjusted` object for the selected aggregation.
+Its `score` is `quality × coverage × 2M / (2M + mean tokens per task)`, where
+`quality` is the selected run score, `coverage` is `scored_tasks / total_tasks`,
+and the mean uses the known `tokens.total` subtotals of selected tasks. A run that
+leaves tasks unscored loses coverage, so cheap partial work cannot outrank a
+complete run, while spending more keeps less of the quality.
+`reference_tokens_per_task` is frozen at 2,000,000 for `tas-v1`: it is the spend
+at which the adjustment halves the quality, and it fixes the quality/token
+exchange rate so independently produced values stay comparable. `status` is
+`complete` only when every selected task has a complete token total; known
+subtotals stay `partial`, and unknown usage stays `unavailable` with a null
+score. The catalogue column and run sort key are both named `token_adjusted`.
+
 Run filters use repeated `user`, `model`, `effort`, `setup`, `basket` values:
 OR within a filter, AND between filters. Other queries: `q` literal case-insensitive
 substring, `pinned=1`, UTC `from` and exclusive `to`, `sort`, `direction=asc|desc`,
-`offset`, `limit`. Sort keys: score, f1_files, display_name, created_at,
+`offset`, `limit`. Sort keys: score, token_adjusted, f1_files, display_name, created_at,
 selected_tasks, time, cost, total_tokens, cache_read, input, output, cache_write, reasoning.
 The UI offers Total Tokens for token sorting, using the selected aggregate
 `tokens.total.amount`. Category sort keys remain available to existing API clients.

@@ -36,6 +36,16 @@ agreement with human edits on `[0, 1]`, not a test pass rate. Compare identical
 baskets and model/effort/setup, and report scored coverage. Setup, executable-bit
 changes, earlier retries and unavailable scores require their own interpretation.
 
+The viewer and the standalone HTML report also show a **Token-adj.** run score.
+It multiplies the selected quality score by `scored_tasks / total_tasks` and by
+`2M / (2M + mean tokens per task)` over the known final-attempt token totals, so
+a complete, cheaper run outranks a wasteful one and a cheap run that leaves tasks
+unscored cannot outrank a complete run. Unknown usage keeps it unavailable, and
+known subtotals from incomplete attempts are marked partial. The 2M reference is
+the frozen spend at which the adjustment halves the quality; it fixes the
+quality/token exchange rate for the metric version. Compare it only within the
+same basket and model.
+
 ## Read incomplete usage in local HTML
 
 Run `make visualize RUN=/path/to/run` to regenerate an autonomous HTML report.

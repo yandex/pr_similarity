@@ -60,6 +60,7 @@ def test_actual_archive_has_online_offline_run_page_parity(browser_page: Browser
             for key in (
                 'selection',
                 'score',
+                'token_adjusted',
                 'f1_files',
                 'total_tasks',
                 'selected_tasks',

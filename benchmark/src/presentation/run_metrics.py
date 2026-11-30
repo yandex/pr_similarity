@@ -20,6 +20,10 @@ STATUSES = ('OK', 'no-op', 'timeout', 'fail')
 DEFAULT_STATUSES = STATUSES[:-1]
 PR_WEIGHT_FIELDS = MappingProxyType({'Mpr': None, 'FCpr': 'human_files', 'LCpr': 'loc_weight'})
 TOKEN_CATEGORIES = ('cache_read', 'input', 'output', 'cache_write', 'reasoning')
+TOKEN_ADJUSTED_VERSION = 'tas-v1'
+# The adjustment halves at this reference spend. It is frozen per metric version
+# so independently produced values stay comparable.
+TOKEN_ADJUSTED_REFERENCE_TOKENS_PER_TASK = 2_000_000
 
 
 def task_status(task: ReportTask) -> str:
@@ -69,6 +73,61 @@ def displayed_amount(value: dict) -> float | None:
     if value['amount'] is not None:
         return value['amount']
     return value.get('known_subtotal') if value.get('known_tasks', 0) or value.get('partial_tasks', 0) else None
+
+
+def token_total(task: ReportTask, measurements: dict[str, TaskMeasurements] | None) -> tuple[float | None, bool]:
+    """Read a task's known token subtotal and whether its coverage is complete."""
+    measured = None if measurements is None else measurements.get(task.id)
+    if measured is not None:
+        value = measured.tokens.get('total')
+        if value is None or not value.known:
+            return None, False
+        return float(value.subtotal), value.complete
+    total = task.telemetry.tokens.total
+    return (None, False) if total is None else (float(total), True)
+
+
+def token_adjusted(
+    quality: float | None,
+    scored: Sequence[ReportTaskScoring],
+    selected: Sequence[ReportTask],
+    total_tasks: int,
+    measurements: dict[str, TaskMeasurements] | None = None,
+) -> dict:
+    """Discount delivered quality by measured spend; coverage blocks cheap partial runs.
+
+    ``score = quality * coverage * B / (B + tokens_per_task)`` where ``coverage``
+    is the share of the run's basket that produced a score under the current
+    selection, ``B`` is the frozen reference spend per task and
+    ``tokens_per_task`` is the mean known spend over selected tasks. A run that
+    leaves tasks unscored loses coverage, so cheap partial work cannot beat a
+    complete run, and a run that spends more keeps less of its quality. Only
+    measured subtotals are used: unknown is not zero and partial usage stays
+    partial.
+    """
+    totals = [row for row in (token_total(t, measurements) for t in selected) if row[0] is not None]
+    known = [value for value, _ in totals]
+    coverage = len(scored) / total_tasks if total_tasks else None
+    tokens_per_task = sum(known) / len(known) if known else None
+    result = {
+        'version': TOKEN_ADJUSTED_VERSION,
+        'status': 'unavailable',
+        'score': None,
+        'quality': quality,
+        'coverage': coverage,
+        'tokens_per_task': tokens_per_task,
+        'reference_tokens_per_task': TOKEN_ADJUSTED_REFERENCE_TOKENS_PER_TASK,
+        'complete_token_tasks': sum(complete for _, complete in totals),
+        'partial_token_tasks': sum(not complete for _, complete in totals),
+    }
+    if quality is None or coverage is None or tokens_per_task is None:
+        return result
+    reference = TOKEN_ADJUSTED_REFERENCE_TOKENS_PER_TASK
+    result['score'] = quality * coverage * reference / (reference + tokens_per_task)
+    result['status'] = (
+        'complete' if totals and len(totals) == len(selected) and all(complete for _, complete in totals) else 'partial'
+    )
+    return result
 
 
 def score_value(scoring: ReportTaskScoring, aggregation: str) -> float:
@@ -133,13 +192,15 @@ def aggregate(
         cost_values = [measurements[t.id].cost for t in selected]
         sources = [measurements[t.id].cost_source for t in selected]
     durations = [t.execution.duration_seconds for t in selected if t.execution.duration_seconds is not None]
+    score = sum(v * w for v, w in pairs) / weight if weight else None
     return {
         'selection': {
             'statuses': [s for s in STATUSES if s in statuses],
             'pr_aggregation': pr_aggregation,
             'file_aggregation': file_aggregation,
         },
-        'score': sum(v * w for v, w in pairs) / weight if weight else None,
+        'score': score,
+        'token_adjusted': token_adjusted(score, scored, selected, len(tasks), measurements),
         'f1_files': f1,
         'total_tasks': len(tasks),
         'selected_tasks': len(selected),
@@ -190,17 +251,21 @@ def aggregate_snapshot(
     for mask in range(1 << len(STATUSES)):
         statuses = [s for i, s in enumerate(STATUSES) if mask & (1 << i)]
         common = aggregate(tasks, statuses, 'Mpr', 'Mf', measurements)
-        scored = [t.scoring for t in tasks if task_status(t) in statuses and t.scoring.status == 'available']
-        scores = {}
+        selected = [t for t in tasks if task_status(t) in statuses]
+        scored = [t.scoring for t in selected if t.scoring.status == 'available']
+        scores, adjusted = {}, {}
         for pr, field in PR_WEIGHT_FIELDS.items():
             weights = [score_weight(s, field) for s in scored]
             denominator = sum(weights)
             for file in ('Mf', 'LCf'):
-                scores[pr + '/' + file] = (
+                key = pr + '/' + file
+                scores[key] = (
                     sum(score_value(s, file) * w for s, w in zip(scored, weights)) / denominator
                     if denominator
                     else None
                 )
+                adjusted[key] = token_adjusted(scores[key], scored, selected, len(tasks), measurements)
         common['scores'] = scores
+        common['token_adjusted'] = adjusted
         result[mask] = common
     return result
