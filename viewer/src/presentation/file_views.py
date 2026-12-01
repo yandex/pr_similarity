@@ -132,7 +132,6 @@ def file_view(
     file_id = sha256(row.path.encode()).hexdigest()
     sources = {}
     source_truncated = {}
-    truncated = False
     for role in ('base', 'human', 'ai'):
         if getattr(row, role) is None:
             sources[role] = []
@@ -140,13 +139,11 @@ def file_view(
             continue
         data = read_source(getattr(row, role), cap + 1)
         source_truncated[role] = len(data) > cap
-        truncated |= len(data) > cap
         text = data[:cap].decode('utf-8', errors='replace')
         lines = text.splitlines(keepends=True)
         if len(lines) > line_limit:
             lines = lines[:line_limit]
             source_truncated[role] = True
-            truncated = True
         sources[role] = lines
 
     if full:
@@ -181,7 +178,7 @@ def file_view(
         """Read one source role using its recorded existence and digest."""
         chunks = []
         length = 0
-        cut = truncated
+        cut = source_truncated['base'] or source_truncated[role]
         for line in difflib.unified_diff(
             sources['base'], sources[role], fromfile='base/' + row.path, tofile=role + '/' + row.path
         ):
