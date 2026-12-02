@@ -82,6 +82,7 @@ class Query:
             if task_sort
             else (
                 'score',
+                'eta',
                 'f1_files',
                 'display_name',
                 'created_at',

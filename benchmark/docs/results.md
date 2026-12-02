@@ -48,6 +48,13 @@ evidence is not inferred from the number of tasks.
 
 The default status selection includes `OK`, `no-op` and `timeout`, excluding
 `fail`. Changing it recomputes the selected summaries; Wall Time is unchanged.
+Token efficiency (η) is the selected Score per billion agent tokens. When the
+Score is known and token coverage is partial, a positive token subtotal gives
+an upper bound (≤). A missing Score or a missing or zero denominator gives a
+dash. For example, selecting only unscored timeout tasks shows a dash with the
+tooltip “Score unavailable” even if some tokens were measured. Hover over or
+focus the value to inspect the operands and coverage. Cost shows its source
+and coverage when you hover over or focus the amount.
 Earlier attempts are excluded from these cards. Their spend remains available
 in the saved report's `costs.all_attempts` scope. Task sorting uses the displayed
 token value and retains its partial label.

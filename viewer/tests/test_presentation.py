@@ -64,6 +64,27 @@ def test_numeric_unknown_last_and_chronological_dates() -> None:
     assert Query(QueryParams('sort=created_at&direction=asc')).sorted(items)[0]['run_id'] == 'whole'
 
 
+def test_efficiency_sort_interleaves_bounds_before_pagination() -> None:
+    """Compare unrounded exact values and upper bounds together, keeping unknowns last."""
+    items = [
+        {**row(name), 'eta': eta, 'tokens': {'total': {'status': status}}}
+        for name, eta, status in (
+            ('unknown', None, 'unavailable'),
+            ('partial', 6.001, 'partial'),
+            ('exact', 6.002, 'complete'),
+            ('zero', 0.0, 'complete'),
+        )
+    ]
+    for direction, expected in (
+        ('desc', ['exact', 'partial', 'zero', 'unknown']),
+        ('asc', ['zero', 'partial', 'exact', 'unknown']),
+    ):
+        query = Query(QueryParams(f'sort=eta&direction={direction}&offset=1&limit=2'))
+        ordered = query.sorted(items)
+        assert [item['run_id'] for item in ordered] == expected
+        assert query.page(ordered)['items'] == ordered[1:3]
+
+
 def test_total_token_sort_uses_reported_total_and_keeps_nulls_last() -> None:
     """Verify total token sort uses reported total and keeps nulls last."""
     items = []

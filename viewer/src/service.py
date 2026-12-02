@@ -24,6 +24,7 @@ from viewer.presentation.inference import public_inference
 from viewer.presentation.metrics import (
     STATUSES,
     aggregate,
+    displayed_amount,
     tag_groups,
 )
 from viewer.publication import CatalogueEntry, PublicationReader, StagedPublication
@@ -920,6 +921,9 @@ class ViewerService:
             metrics = deepcopy(row['aggregates'][mask])
             scores = metrics.pop('scores')
             metrics['score'] = scores[checked['pr_aggregation'] + '/' + checked['file_aggregation']]
+            tokens = displayed_amount(metrics['tokens']['total'])
+            score = metrics['score']
+            metrics['eta'] = score * 1_000_000_000 / tokens if score is not None and tokens else None
             metrics['selection'] = checked
             return {
                 'run_id': rid,
