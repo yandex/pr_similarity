@@ -47,6 +47,7 @@ make stop
 
 Open a deployed viewer's HTTPS address to browse public baskets, runs, scores
 and Human/Agent unified diffs or full files with change maps without local setup.
+Token efficiency (η) shows the selected Score per billion tokens.
 Use **Diff / Full file** beside the file-dialog close button to switch both panels. Owners can publish and manage their
 runs; administrators manage accounts and presentation. See the
 [leaderboard guide](docs/leaderboard.md) for metrics, visibility and account actions.

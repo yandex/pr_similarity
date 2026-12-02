@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 import test_ui
 from helpers import archive_fixture, inference
-from playwright.sync_api import Page, expect
+from playwright.sync_api import Page, Route, expect
 from starlette.applications import Starlette
 from test_task_sort import prepare_tasks
 from viewer.util import digest, json_bytes, parse_json, require_object
@@ -15,48 +15,53 @@ browser_page = test_ui.browser_page
 
 
 @pytest.mark.parametrize(
-    'mode,sources,zeros,warning,copy',
+    'mode,sources,amount,native_zeros,source_label,detail',
     [
-        ('api_key', {'opencode': 1}, 1, True, 'pricing configuration may be missing'),
-        ('chatgpt_oauth', {'opencode': 1}, 1, False, 'subscription access'),
-        ('api_key', {'reprice': 1}, 0, False, 'API-equivalent estimate'),
-        (None, {'opencode': 1}, 0, False, 'Access mode is unknown'),
-        ('api_key', {'opencode': 1, 'reprice': 1}, 1, True, 'not a uniform pricing basis'),
+        ('api_key', {'opencode': 1}, 0, 1, 'Reported by OpenCode', 'Native zero reported'),
+        ('chatgpt_oauth', {'opencode': 1}, 0, 1, 'Reported by OpenCode', 'Subscription zero reported'),
+        (None, {'opencode': 1}, 0, 1, 'Reported by OpenCode', 'Native zero reported'),
+        ('api_key', {'reprice': 1}, 1.25, 0, 'Saved reprice', 'API-equivalent estimate'),
+        ('api_key', {'opencode': 1, 'reprice': 1}, 2.5, 0, 'Native + saved reprice', 'Mixed pricing sources'),
     ],
 )
-def test_cost_basis_markers(
-    browser_page: tuple[Page, str, Starlette, list[str]],
+def test_catalogue_cost_tooltip(
+    browser_page: test_ui.BrowserPage,
     mode: str | None,
     sources: dict[str, int],
-    zeros: int,
-    warning: bool,
-    copy: str,
+    amount: float,
+    native_zeros: int,
+    source_label: str,
+    detail: str,
 ) -> None:
-    """Verify cost basis markers."""
+    """Read the displayed amount and its source through the catalogue's focusable Cost control."""
     page, origin, _, _ = browser_page
+
+    def serve_cost(route: Route) -> None:
+        """Supply a complete cost measurement with the requested provenance."""
+        response = route.fetch()
+        data = response.json()
+        for row in data['items']:
+            row['auth_mode'] = mode
+            row['cost'].update(
+                amount=amount,
+                known_subtotal=amount,
+                known_tasks=sum(sources.values()),
+                total_tasks=sum(sources.values()),
+                sources=sources,
+                native_zero_tasks=native_zeros,
+            )
+        route.fulfill(response=response, json=data)
+
+    page.route('**/baskets/*/runs?*', serve_cost)
     page.goto(origin)
-    page.wait_for_selector('tr.run-row')
-    result = page.evaluate(
-        '''row => {
-      const view = costView(row);
-      const note = view.querySelector('.metric-note');
-      return {text:view.textContent, message:note.getAttribute('aria-label'),
-        warning:note.classList.contains('warning')};
-    }''',
-        {
-            'auth_mode': mode,
-            'cost': {
-                'amount': 0,
-                'known_subtotal': 0,
-                'known_tasks': 1,
-                'total_tasks': 1,
-                'sources': sources,
-                'native_zero_tasks': zeros,
-            },
-        },
-    )
-    assert copy in result['message'] and result['warning'] is warning
-    assert result['text'].startswith('0.000000')
+    cost = page.locator('tr.run-row [data-label="Cost"] button').first
+    expect(cost).to_have_text(f'${amount:.2f}')
+    cost.focus()
+    tooltip = page.get_by_role('tooltip', name='Cost')
+    expect(tooltip).to_contain_text(source_label)
+    expect(tooltip).to_contain_text(detail)
+    if native_zeros:
+        expect(tooltip).to_contain_text('Zero does not verify free API usage')
 
 
 def test_browser_delete_rejects_overwrite_after_confirmation_view(
@@ -104,7 +109,8 @@ def add_partial_run(app: Starlette, tmp_path: Path) -> str:
         first, second = report['tasks']
         first['telemetry']['tokens'] = dict(cache_read=100, input=20, output=5, cache_write=0, reasoning=2, total=127)
         first['telemetry']['cost']['amount'] = 0
-        first['execution']['duration_seconds'] = 234.8
+        first['execution']['duration_seconds'] = 5507
+        report['run'].update(finished_at='2026-09-30T13:31:47Z', updated_at='2026-09-30T13:31:47Z')
         second['execution']['status'] = 'timeout'
         second['execution']['duration_seconds'] = None
         second['telemetry']['tokens'] = {k: None for k in first['telemetry']['tokens']}
@@ -140,6 +146,23 @@ def browser_login(page: Page, user: str) -> None:
     expect(page.get_by_role('button', name='Log out', exact=True)).to_be_visible()
 
 
+def assert_duration_cards_fit(page: Page) -> None:
+    """Check that hour-long values fit on a single line inside their cards at tablet widths."""
+    for width in (680, 700, 720):
+        page.set_viewport_size({'width': width, 'height': 850})
+        for label in ('Median time', 'Total Agent Time', 'Wall Time'):
+            card = page.locator(f'.stat[data-metric="{label}"]')
+            value = card.locator('.summary-number')
+            expect(value).to_have_text('1h 31m 47s')
+            assert value.evaluate('''element => {
+                const range = document.createRange();
+                range.selectNodeContents(element);
+                const lines = [...range.getClientRects()];
+                const card = element.closest('.stat').getBoundingClientRect();
+                return lines.length === 1 && lines[0].left >= card.left && lines[0].right <= card.right;
+            }''')
+
+
 def test_partial_metrics_tooltip_duration_and_layout(
     browser_page: tuple[Page, str, Starlette, list[str]], tmp_path: Path
 ) -> None:
@@ -149,7 +172,20 @@ def test_partial_metrics_tooltip_duration_and_layout(
     page.goto(origin)
     page.wait_for_selector('tr.run-row')
     row = page.locator('tr.run-row[data-run-id="' + rid + '"]')
-    tokens = row.locator('td').nth(10).locator('button')
+    efficiency = row.locator('td[data-label="η"] .value-tip-anchor')
+    expect(efficiency).to_contain_text('≤')
+    efficiency.focus()
+    expect(page.locator('.unified-popover:visible')).to_contain_text('Known token subtotal')
+    heading = page.get_by_role('columnheader', name='η', exact=True).first
+    expect(heading).to_have_css('text-transform', 'none')
+    expect(heading.locator('button')).to_have_count(0)
+    heading.click()
+    expect(page.locator('#sort')).to_have_value('score')
+    expect(page.locator('#sort option').last).to_have_text('Token efficiency (η)')
+    page.locator('#sort').select_option('eta')
+    expect(page.locator('#sort')).to_have_value('eta')
+    expect(page.locator('#direction')).to_have_value('desc')
+    tokens = row.locator('td[data-label="Tokens"]').locator('button')
     expect(tokens.locator('.compact-total')).to_have_text('127')
     expect(tokens.locator('.usage-status')).to_have_text('Partial')
     tokens.focus()
@@ -157,11 +193,33 @@ def test_partial_metrics_tooltip_duration_and_layout(
     tokens.click()
     assert page.url == origin + '/'
     page.keyboard.press('Escape')
-    row.locator('td').nth(11).locator('button').click()
+    row.locator('td[data-label="Cost"]').locator('button').click()
     expect(page.locator('.unified-popover:visible')).to_contain_text('Subscription zero reported')
     page.goto(origin + '/run?run_id=' + rid)
-    expect(page.locator('.run-summary-grid > .stat')).to_have_count(8)
-    expect(page.locator('.stat[data-metric="Median time"]')).to_contain_text('3m 55s')
+    expect(page.locator('#task-sort option[value="eta"]')).to_have_count(0)
+    cards = page.locator('.run-summary-grid > .stat')
+    expect(cards).to_have_count(9)
+    assert cards.evaluate_all('cards => cards.map(card => card.dataset.metric)') == [
+        'Score',
+        'F1 files',
+        'Tasks',
+        'Token efficiency (η)',
+        'Median time',
+        'Total Agent Time',
+        'Wall Time',
+        'Tokens',
+        'Cost',
+    ]
+    tops = cards.evaluate_all('cards => cards.map(card => card.offsetTop)')
+    assert tops[:4] == [tops[0]] * 4 and tops[4:] == [tops[4]] * 5 and tops[0] < tops[4]
+    efficiency_card = page.locator('.stat[data-metric="Token efficiency (η)"]')
+    expect(efficiency_card).to_contain_text('≤')
+    expect(efficiency_card.locator('.metric-context')).to_have_text('Score per 1B tokens across selected tasks')
+    upper = page.evaluate('''() => efficiencyView({
+        score: 0.4, eta: 4.001, tokens: {total: {status: 'partial'}}
+    }).textContent''')
+    assert upper == '≤ 4.01'
+    assert_duration_cards_fit(page)
     assert page.evaluate('[time(59.94),time(59.96),time(60),time(3599.6),time(5507.4),time(0),time(null)]') == [
         '59.9 s',
         '1m 0s',

@@ -158,10 +158,11 @@ def test_catalogue_filters_pinned_expansion_and_task_statuses(
         'Median time',
         'Tokens',
         'Cost',
+        'η',
     ]
     row = page.locator('tr.run-row').filter(has=page.get_by_role('link', name='Agent A', exact=True))
     assert row.locator('td').nth(3).inner_text() == 'openai/Alpha [high]'
-    assert row.locator('td').nth(11).inner_text() == '$0.80'
+    assert row.locator('td[data-label="Cost"]').inner_text() == '$0.80'
     initial_box = row.bounding_box()
     assert initial_box is not None
     before = initial_box['height']
@@ -194,7 +195,7 @@ def test_catalogue_filters_pinned_expansion_and_task_statuses(
     page.wait_for_function('() => document.querySelectorAll(\'tr.run-row\').length === 3')
     agent_c_row = page.locator('tr.run-row').filter(has=page.get_by_role('link', name='Agent C', exact=True))
     assert agent_c_row.locator('td').nth(6).inner_text() == '—'
-    assert agent_c_row.locator('td').nth(11).inner_text() == '—\nUnavailable'
+    assert agent_c_row.locator('td[data-label="Cost"]').inner_text() == '—\nUnavailable'
     page.locator('#statuses input[value=fail]').check()
     page.wait_for_function(
         (
@@ -524,6 +525,32 @@ def test_pagination_keeps_baskets_and_unknown_inference(
     assert basket.locator('.pagination').count() == 0
 
 
+def test_catalogue_width_follows_widest_expanded_basket(browser_page: BrowserPage) -> None:
+    """Give both tables the same bounded width and wrap setup before a run name."""
+    page, origin, app, _ = browser_page
+    service = app.state.service
+    run_id = next(rid for rid in service.runs if service.run(rid)['display_name'] == 'Agent B')
+    name = 'DeepSeek V4.1 Flash 0910 [high] - Baseline'
+    service.patch_metadata(run_id, 'alice', {'display_name': name, 'tags': ['long-setup-tag-' * 5]})
+    page.set_viewport_size({'width': 1920, 'height': 1080})
+    page.goto(origin)
+    link = page.get_by_role('link', name=name, exact=True)
+    expect(link).to_be_visible()
+    tables = page.locator('.basket table:visible')
+    widths = tables.evaluate_all('tables => tables.map(table => table.offsetWidth)')
+    assert len(widths) == 2 and widths[0] == widths[1] <= 1440
+    line_count = '''element => {
+        const range = document.createRange();
+        range.selectNodeContents(element);
+        return range.getClientRects().length;
+    }'''
+    assert link.evaluate(line_count) == 1
+    assert page.locator('tr.run-row', has=link).locator('[data-label="Setup"] .tag').evaluate(line_count) > 1
+    page.locator('.basket', has=link).get_by_role('button', name='Collapse basket').click()
+    expect(tables).to_have_count(1)
+    assert tables.evaluate('table => table.offsetWidth') < widths[0]
+
+
 def test_catalogue_five_tag_preview_sixth_collapses_into_plus(
     browser_page: tuple[Page, str, Starlette, list[str]],
 ) -> None:
@@ -737,7 +764,7 @@ def test_known_model_without_effort_has_no_brackets_or_effort_cell(
     page.get_by_role('link', name='No effort', exact=True).wait_for()
     row = page.locator('tr.run-row').filter(has=page.get_by_role('link', name='No effort', exact=True))
     assert row.locator('td').nth(3).inner_text() == 'openai/no-effort'
-    assert row.locator('td').count() == 12
+    assert row.locator('td').count() == 13
     assert 'effort' not in app.state.service.run(report['run']['id'])['tag_groups']
     assert page.locator('#filter-effort').count() == 0
     assert errors == []

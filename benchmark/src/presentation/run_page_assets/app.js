@@ -45,8 +45,6 @@ const coverageTitle = value => {
   const requests = value.request_coverage_available ? value.known_requests + '/' + value.total_requests + ' requests measured' : (value.known_requests || 0) + ' known requests; full request coverage unknown';
   return 'Final attempts; ' + requests + '; ' + tasks + (value.amount == null ? '; full total unknown' : '');
 };
-const costTitle = row => 'Source: ' + (Object.entries(row.cost.sources).map(([source, count]) => source + ' (' + count + ')').join(' + ') || '—') + '\n' + coverageTitle(row.cost) + '\nKnown subtotal: ' + money(row.cost.known_subtotal) + ' USD';
-const tokensTitle = row => [...categories, 'total'].map(c => c.replace('_', ' ') + ': ' + coverageTitle(row.tokens[c]) + '; subtotal ' + number(row.tokens[c].known_subtotal, 0)).join('\n');
 const timeTitle = row => 'Known execution durations: ' + row.time.known_tasks + '/' + row.time.total_tasks + '\nExact median: ' + row.time.median_seconds + ' s; total: ' + row.time.total_seconds + ' s\nSetup and earlier attempts are excluded.';
 const dateText = value => new Date(value).toLocaleString();
 const dateTitle = value => value + '\nShown in ' + Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -78,11 +76,6 @@ function measurement(value, format = v => number(v, 0), provenance = '', suspici
   if (message) result.append(metricNote(message, incomplete || suspicious));
   return result;
 }
-function tokensView(row) {
-  const result = node('span');
-  categories.forEach((category, index) => {if (index) result.append(' / '); result.append(measurement(row.tokens[category]));});
-  return result;
-}
 function scoreView(row, field) {
   const total = row.selected_tasks ?? 1, known = row.scored_tasks ?? (row.scoring_status === 'available' ? 1 : 0);
   return measurement({amount: row[field], known_tasks: known, total_tasks: total}, v => number(v), '', false, 'Score over available tasks');
@@ -93,20 +86,6 @@ function durationView(row, median = false) {
   const result = measurement(value, time, '', false, median ? 'Median over available tasks' : 'Known execution-time subtotal');
   result.title = timeTitle(row); return result;
 }
-function costView(row, compact = false) {
-  const sources = row.cost.sources, mode = row.auth_mode ?? runAuthMode;
-  const notes = [], mixed = Object.keys(sources).length > 1;
-  if (sources.reprice) notes.push('API-equivalent estimate from the saved pricing policy; not a subscription bill.');
-  if (sources.opencode) notes.push('Native cost reported by OpenCode.');
-  if (mixed) notes.push('Mixed native and API-equivalent values; this is not a uniform pricing basis.');
-  const nativeZero = row.cost.native_zero_tasks > 0;
-  if (nativeZero && mode === 'chatgpt_oauth') notes.push('OpenCode reports zero for subscription access; zero is not measured API cost. API-equivalent pricing is absent for these native values.');
-  else if (nativeZero && mode === 'api_key') notes.push('Reported cost is zero. Model pricing configuration may be missing or incorrect; this is not verified free usage.');
-  if (sources.opencode && mode == null) notes.push('Access mode is unknown; it is not inferred from the model name.');
-  const result = measurement(row.cost, v => v == null ? '—' : compact ? number(v, 2) + '$' : money(v), notes.join('\n'), mixed || (nativeZero && mode === 'api_key'));
-  result.title = costTitle(row); return result;
-}
-
 function selection() {
   const query = new URLSearchParams();
   query.set('statuses', [...document.querySelectorAll('#statuses input:checked')].map(i => i.value).join(','));
@@ -201,6 +180,43 @@ function numericCell(text, title, color = '') {
   if (title) cell.title = title;
   return cell;
 }
+const efficiencyDescription = 'Score per 1B tokens across selected tasks';
+function efficiencyView(row) {
+  const tokens = row.tokens.total;
+  const partial = tokens.status === 'partial';
+  const eta = row.eta;
+  const value = node('span', null, 'value-tip-anchor');
+  if (eta == null) {
+    value.textContent = '—';
+  } else {
+    const digits = eta >= 100 ? 0 : eta >= 10 ? 1 : eta >= 1 ? 2 : 3;
+    const formatted = eta.toLocaleString(undefined, {
+      minimumFractionDigits: digits, maximumFractionDigits: digits,
+      roundingMode: partial ? 'ceil' : 'halfExpand', useGrouping: false,
+    });
+    if (partial) value.append(node('span', '≤ ', 'eta-bound'));
+    value.append(formatted);
+  }
+  value.setAttribute('aria-label', 'Token efficiency (η): ' + value.textContent);
+  bindTip(value, 'Token efficiency (η)', () => {
+    const amount = displayedAmount(tokens);
+    const box = node('div');
+    box.append(node('p', efficiencyDescription), tooltipRows([
+      ['Score', row.score ?? 'Unavailable'],
+      ['Scored tasks', row.scored_tasks + ' / ' + row.selected_tasks],
+      [partial ? 'Known token subtotal' : 'Total tokens', amount ?? 'Unavailable'],
+    ]), node('p', coverageTitle(tokens), 'tip-foot'));
+    if (eta == null) {
+      const reason = !row.selected_tasks ? 'No selected tasks' : row.score == null ? 'Score unavailable'
+        : amount == null ? 'Token count unavailable' : 'Token denominator is zero';
+      box.append(node('p', reason));
+    } else if (partial) {
+      box.append(node('p', 'Upper bound based on the known token subtotal.'));
+    }
+    return box;
+  });
+  return value;
+}
 function runRow(row, position) {
   const tr = node('tr', null, 'run-row');
   tr.dataset.runId = row.run_id;
@@ -220,11 +236,9 @@ function runRow(row, position) {
   tr.append(numericCell(scoreView(row, 'score'), 'Selected task score', scoreClass(row.score)), numericCell(scoreView(row, 'f1_files'), 'File precision/recall F1', scoreClass(row.f1_files)));
   tr.append(numericCell(row.selected_tasks + '/' + row.total_tasks, row.scored_tasks + ' selected tasks have a score\n' + statusSummary(row), taskClass(row)));
   tr.append(numericCell(durationView(row, true), timeTitle(row)));
-  const tokens = numericCell('', tokensTitle(row));
-  const total = node('div', 'Total: ', 'token-total'); total.append(measurement(row.tokens.total));
-  const breakdown = node('div', null, 'token-breakdown'); breakdown.append(tokensView(row));
-  tokens.append(total, breakdown); tr.append(tokens);
-  tr.append(numericCell(costView(row, true), costTitle(row), 'run-cost'));
+  tr.append(numericCell(metricControl(row, 'Tokens')));
+  tr.append(numericCell(metricControl(row, 'Cost'), '', 'run-cost'));
+  tr.append(numericCell(efficiencyView(row)));
   return tr;
 }
 function createFilter(group) {
@@ -343,7 +357,9 @@ function basketTable(basket, page) {
   const scroll = node('div', null, 'table-scroll');
   const table = node('table');
   const head = node('thead'); const headings = node('tr');
-  for (const text of ['№', 'Pinned', 'Run', 'Model', 'Setup', 'Date', 'Score', 'F1 files', 'Tasks', 'Median time', 'Tokens', 'Cost']) headings.append(node('th', text));
+  for (const text of ['№', '★', 'Run', 'Model', 'Setup', 'Date', 'Score', 'F1 files', 'Tasks', 'Median time', 'Tokens', 'Cost', 'η']) headings.append(node('th', text));
+  headings.cells[1].setAttribute('aria-label', 'Pinned');
+  headings.cells[12].classList.add('eta-heading');
   head.append(headings); table.append(head);
   const body = node('tbody');
   for (const [index, row] of page.items.entries()) body.append(runRow(row, page.offset + index + 1));
@@ -387,7 +403,7 @@ async function renderCatalogue(version) {
   const sections = data.items.map(basket => {
     let section = basketSection(basket, {items: [], offset: 0, limit: 25, total: 0});
     const body = section.querySelector('tbody');
-    const row = node('tr'), cell = node('td', 'Loading…', 'muted'); cell.colSpan = 12;
+    const row = node('tr'), cell = node('td', 'Loading…', 'muted'); cell.colSpan = 13;
     row.append(cell); body.append(row);
     let loading = false, loaded = false;
     const current = () => version === generation && section.isConnected;
@@ -677,7 +693,8 @@ function taskChanged() {
   try {sessionStorage.setItem('prsim-task-sorting', JSON.stringify({sort: $('task-sort').value, direction: $('task-direction').value}));} catch (_) {}
   reload();
 }
-function changed() {
+function changed(event) {
+  if (event?.target === $('sort') && $('sort').value === 'eta') $('direction').value = 'desc';
   $('search-toggle').classList.toggle('has-filter', ['search', 'date-from', 'date-to'].some(id => $(id).value));
   try { sessionStorage.setItem('prsim-selection', JSON.stringify({pr: $('pr').value, file: $('file').value, statuses: [...document.querySelectorAll('#statuses input:checked')].map(i => i.value)})); } catch (_) {}
   offsets.clear(); reload();
@@ -789,9 +806,7 @@ function metricControl(row,kind){
  return control;
 }
 const originalRow=runRow;
-runRow=function(row,position){const tr=originalRow(row,position),cell=tr.cells[10],cost=tr.cells[11];
- cell.replaceChildren(metricControl(row,'Tokens'));cell.removeAttribute('title');
- cost.replaceChildren(metricControl(row,'Cost'));cost.removeAttribute('title');
+runRow=function(row,position){const tr=originalRow(row,position);
  for(const el of tr.querySelectorAll('[title]')){el.dataset.tip=el.title;el.removeAttribute('title')}
  for(const btn of tr.querySelectorAll('.metric-note')){btn.dataset.tip=btn.getAttribute('aria-label');const replacement=node('span','ⓘ','quiet-info');replacement.tabIndex=0;replacement.dataset.tip=btn.dataset.tip;replacement.setAttribute('aria-label',btn.dataset.tip);btn.replaceWith(replacement);}
  tr.cells[3].dataset.tip=row.tag_groups.model.join(' · ');
@@ -824,7 +839,7 @@ runRow=function(row,position){const tr=originalRow(row,position),cell=tr.cells[1
  taskCell.replaceChildren(breakdown);
  return tr;
 };
-// One tooltip owner; native title and old metric buttons are absent in improved rows.
+// Delegate tooltip events so newly rendered rows use the same panel.
 document.addEventListener('pointerover',e=>{const target=e.target.closest('[data-tip]');if(!target||target.contains(e.relatedTarget)||pinned)return;openTip(target)});
 document.addEventListener('pointerout',e=>{if(e.target.closest('[data-tip]'))scheduleHide()});
 document.addEventListener('focusin',e=>{const target=e.target.closest('[data-tip]');if(target&&!pinned)openTip(target)});
@@ -832,15 +847,11 @@ document.addEventListener('focusout',scheduleHide);
 document.addEventListener('pointerdown',e=>{if(panel&&!panel.hidden&&!panel.contains(e.target)&&!anchor?.contains(e.target))dismissPanel()});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&panel&&!panel.hidden){e.preventDefault();dismissPanel(pinned)}});
 window.addEventListener('scroll',positionPanel,true);window.addEventListener('resize',positionPanel);
-const originalBasket=basketSection;
-basketSection=function(b,page){const section=originalBasket(b,page);const colgroup=node('colgroup');for(const width of [26,34,220,150,88,90,60,65,120,96,140,105]){const col=node('col');col.style.width=width+'px';colgroup.append(col)}section.querySelector('table').prepend(colgroup);const pinHead=section.querySelectorAll('th')[1];pinHead.textContent='★';pinHead.setAttribute('aria-label','Pinned');return section};
-
-const decorateRow=runRow;runRow=function(row,pos){const tr=decorateRow(row,pos);const labels=['Rank','Pinned','Run','Model','Setup','Date','Score','F1 files','Tasks','Median time','Tokens','Cost'];[...tr.cells].forEach((td,i)=>td.dataset.label=labels[i]);return tr;};
+const decorateRow=runRow;runRow=function(row,pos){const tr=decorateRow(row,pos);const labels=['Rank','Pinned','Run','Model','Setup','Date','Score','F1 files','Tasks','Median time','Tokens','Cost','η'];[...tr.cells].forEach((td,i)=>td.dataset.label=labels[i]);return tr;};
 
 const descriptionBasket = basketSection;
 basketSection = function(basket, page) {
  const section = descriptionBasket(basket, page);
- section.querySelectorAll('th')[11].textContent = 'Cost';
  const heading = section.querySelector('.basket-heading');
  const hash = heading.querySelector('.hash');
  const description = (basket.description || '').trim();
@@ -1100,7 +1111,11 @@ function buildRunSummary(row) {
  tokens.append(breakdown, node('p', compactCoverage(row.tokens.total), 'metric-context'));
  if(row.tokens.total.status==='partial')tokens.append(node('p', 'Partial = known subtotal', 'metric-context'));
  tokens.append(node('p', 'Final attempts only', 'metric-context'));
- cards.append(taskCard, tokens);
+ const efficiency = reusable.cells[12].firstElementChild;
+ efficiency.classList.add('summary-number');
+ const efficiencyCard = summaryCard('Token efficiency (η)', efficiency);
+ efficiencyCard.append(node('p', efficiencyDescription, 'metric-context'));
+ cards.append(taskCard, efficiencyCard, tokens);
  const median = reusable.cells[9].querySelector('.value-tip-anchor');
  const timeDetails = tooltipDefinitions.get(median).build;
  const timeState = row.time.median_seconds == null ? 'unavailable' : row.time.known_tasks < row.time.total_tasks ? 'partial' : null;
@@ -1118,18 +1133,12 @@ function buildRunSummary(row) {
    return box;
  });
  const wallCard = summaryCard('Wall Time', wall); wallCard.append(node('p', 'Run duration, including pauses', 'metric-context'));
- const cost = summaryCard('Cost', summaryValue(displayedAmount(row.cost) == null ? '—' : '$'+number(displayedAmount(row.cost),2), row.cost.status === 'complete' ? null : row.cost.status));
- const sources = Object.keys(row.cost.sources || {});
- cost.append(node('p', compactCoverage(row.cost), 'metric-context'));
- cost.append(node('p', sources.length > 1 ? 'Native + Repriced' : sources[0] === 'reprice' ? 'Repriced · API-equivalent estimate' : sources[0] === 'opencode' ? 'Native · OpenCode' : 'Pricing source unavailable', 'metric-context'));
- if (row.cost.native_zero_tasks > 0) cost.append(node('p', (row.auth_mode === 'chatgpt_oauth' ? 'Subscription zero reported' : 'Native zero reported')+' · Zero does not verify free API usage', 'metric-context'));
- if(row.cost.status==='partial')cost.append(node('p', 'Partial = known subtotal', 'metric-context'));
- cost.append(node('p', 'Final attempts only', 'metric-context'));
+ const cost = summaryCard('Cost', reusable.querySelector('[data-label="Cost"] button'));
  cards.append(wallCard, cost);
  const tokenDetails=runDisclosure(row,'tokens','Token breakdown');tokenDetails.className='mock-token-details';
  for(const child of [...tokens.children])if(child.matches('.summary-breakdown,.metric-context'))tokenDetails.append(child);
  tokens.append(tokenDetails);
- for(const name of ['Score','F1 files','Tasks','Median time','Total Agent Time','Wall Time','Tokens','Cost'])cards.append(cards.querySelector('[data-metric="'+name+'"]'));
+ for(const name of ['Score','F1 files','Tasks','Token efficiency (η)','Median time','Total Agent Time','Wall Time','Tokens','Cost'])cards.append(cards.querySelector('[data-metric="'+name+'"]'));
  header.append(cards);
  return header;
 }
