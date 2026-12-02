@@ -45,6 +45,13 @@ measurement. Request coverage is not the fraction of tokens or money measured.
 Historical evidence without request detail retains its known totals and explicitly
 unknown request coverage. Supported existing publications need no re-upload.
 
+Token efficiency (η) is the selected Score × 1 billion divided by total agent
+tokens for the selected tasks. With a known Score and a positive partial token
+subtotal, η shows an upper bound (≤), rounded upward. A missing Score or a
+missing or zero token denominator shows a dash. Select **Token efficiency (η)** in **Sort By** to order runs
+by their numeric value before rounding, with missing
+values last. Focus the value to inspect the operands and coverage.
+
 The status selector applies before aggregation; its default includes `OK`,
 `no-op` and `timeout`, excluding `fail`. Task status does not determine usage
 completeness. Wall Time is independent of the selector. Cost/token sorting uses

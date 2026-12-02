@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.5.6
+
+- Fix false truncation warnings in the viewer and standalone HTML diffs. An
+  oversized human or agent file no longer triggers a warning on the other panel.
+
+## 0.3.5.5
+
+- Show token efficiency (η) on the leaderboard and in online and offline run
+  reports. With a known Score and a positive partial token subtotal, η shows
+  an upper bound (≤). A missing Score or a missing or zero denominator shows
+  a dash. Choose Token efficiency in Sort By to rank runs.
+- Size the leaderboard to the widest expanded basket and group telemetry cards
+  on the run page. Hover over or focus Cost to see pricing details and coverage.
+
 ## 0.3.5.4
 
 - Show each task's weight and contribution to the run score in the Task Score

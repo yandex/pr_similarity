@@ -11,10 +11,12 @@ from helpers import archive_fixture
 from playwright.sync_api import Page, expect, sync_playwright
 from starlette.applications import Starlette
 from test_service import service
+from test_task_sort import prepare_tasks
 from viewer.config import Limits
 from viewer.errors import ViewerError
 from viewer.models import WireModel
 from viewer.presentation.queries import public_task
+from viewer.presentation.task_measurements import TaskMeasurements
 from viewer.util import digest, json_bytes
 from viewer.validation.archive import validate_archive
 from viewer.validation.operations import OperationStore
@@ -152,7 +154,12 @@ def test_partial_usage_is_visible_in_browser(
     cost = page.locator('.stat[data-metric="Cost"]')
     expect(cost).to_contain_text('$9.90')
     expect(cost.locator('.usage-status')).to_have_text('Partial')
-    expect(cost).to_contain_text('99 / 100 requests measured')
+    expect(cost).not_to_contain_text('99 / 100 requests measured')
+    cost.get_by_role('button').hover()
+    tooltip = page.get_by_role('tooltip', name='Cost')
+    expect(tooltip).to_contain_text('99 / 100 requests measured')
+    expect(tooltip).to_contain_text('Partial = known subtotal')
+    expect(tooltip).to_contain_text('Final attempts only')
     summary = page.locator('.task-metrics')
     expect(summary).to_contain_text('1.6K')
     tokens = summary.locator('[data-metric="tokens"] button')
@@ -171,16 +178,8 @@ def test_partial_usage_is_visible_in_browser(
     assert not errors
 
 
-@pytest.mark.parametrize('zero_cost', [False, True])
-def test_partial_local_html_matches_viewer_projection(tmp_path: Path, zero_cost: bool) -> None:
-    """The autonomous page renders the same synthetic requests without a network."""
-    svc = service(tmp_path)
-    path = tmp_path / 'partial-local.tar.gz'
-    report, _ = archive_fixture(path, configure=partial_zero_usage if zero_cost else partial_usage)
-    imported = validate_archive(path, tmp_path / 'partial-local', Limits())
-    svc.publish(imported, 'alice', 'partial-local')
-    rid = report['run']['id']
-    measurements = svc.runs[rid]['measurements']
+def render_measured_report(tmp_path: Path, run_dir: Path, measurements: dict[str, TaskMeasurements]) -> Path:
+    """Render an offline report from the same frozen report and task measurements as the viewer."""
     # Transfer compact measurements only; the offline page must not contain the ledger.
     source = tmp_path / 'measurements.json'
     source.write_text(
@@ -230,7 +229,7 @@ Path(sys.argv[3]).write_bytes(render(report, metadata, data))
             str(benchmark / '.venv/bin/python'),
             '-c',
             script,
-            str(imported.directory / 'report.json'),
+            str(run_dir / 'report.json'),
             str(source),
             str(output),
         ],
@@ -239,6 +238,19 @@ Path(sys.argv[3]).write_bytes(render(report, metadata, data))
         capture_output=True,
         timeout=30,
     )
+    return output
+
+
+@pytest.mark.parametrize('zero_cost', [False, True])
+def test_partial_local_html_matches_viewer_projection(tmp_path: Path, zero_cost: bool) -> None:
+    """The autonomous page renders the same synthetic requests without a network."""
+    svc = service(tmp_path)
+    path = tmp_path / 'partial-local.tar.gz'
+    report, _ = archive_fixture(path, configure=partial_zero_usage if zero_cost else partial_usage)
+    imported = validate_archive(path, tmp_path / 'partial-local', Limits())
+    svc.publish(imported, 'alice', 'partial-local')
+    rid = report['run']['id']
+    output = render_measured_report(tmp_path, imported.directory, svc.runs[rid]['measurements'])
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
         try:
@@ -248,7 +260,12 @@ Path(sys.argv[3]).write_bytes(render(report, metadata, data))
             expected = '$0.00' if zero_cost else '$9.90'
             expect(cost).to_contain_text(expected)
             expect(cost.locator('.usage-status')).to_have_text('Partial')
-            expect(cost).to_contain_text('99 / 100 requests measured')
+            expect(cost).not_to_contain_text('99 / 100 requests measured')
+            cost.get_by_role('button').focus()
+            tooltip = page.get_by_role('tooltip', name='Cost')
+            expect(tooltip).to_contain_text('99 / 100 requests measured')
+            expect(tooltip).to_contain_text('Partial = known subtotal')
+            expect(tooltip).to_contain_text('Final attempts only')
             summary = page.locator('.task-metrics')
             expect(summary).to_contain_text('1.6K')
             summary.locator('[data-metric="tokens"] button').click()
@@ -287,3 +304,58 @@ def test_shared_selected_price_is_read_once_per_refresh(tmp_path: Path, monkeypa
     svc.refresh()
     assert len(reads) == 2
     svc.db.close()
+
+
+@pytest.mark.parametrize(
+    'score,known_tokens,partial,expected',
+    [
+        (0.0, 100, False, '0.000'),
+        (0.0, 100, True, '≤ 0.000'),
+        (0.5, 0, False, '—'),
+        (0.5, 0, True, '—'),
+    ],
+)
+def test_efficiency_with_measured_zero(
+    browser_page: test_ui.BrowserPage, tmp_path: Path, score: float, known_tokens: int, partial: bool, expected: str
+) -> None:
+    """Distinguish a measured zero score from a zero denominator on both run pages."""
+    page, origin, app, _ = browser_page
+
+    def configure(report: dict, basket: dict, files: dict[str, bytes]) -> None:
+        """Keep two scored tasks selected and vary only the known token counts."""
+        for index, task in enumerate(report['tasks']):
+            total = None if partial and index == 1 else known_tokens
+            task['execution']['status'] = 'completed'
+            task['scoring'].update(Mf_mlp=score, LCf_mlp=score)
+            task['scoring']['files'][0]['mlp'] = score
+            telemetry = task['telemetry']
+            telemetry['tokens'] = dict.fromkeys(telemetry['tokens'], None if total is None else 0)
+            telemetry['tokens'].update(input=total, total=total)
+            telemetry['total_source'] = 'unavailable' if total is None else 'reported'
+        report['summary']['error_tasks'] = 0
+
+    archive = tmp_path / 'zero.tar.gz'
+    archive_fixture(archive, prepare=prepare_tasks(2), configure=configure)
+    imported = validate_archive(archive, tmp_path / 'zero', app.state.service.config.limits)
+    receipt = app.state.service.publish(imported, 'alice', 'zero')
+    output = render_measured_report(
+        tmp_path, imported.directory, app.state.service.runs[receipt['run_id']]['measurements']
+    )
+    browser = page.context.browser
+    assert browser is not None
+    local = browser.new_page()
+    try:
+        page.goto(origin + '/run?run_id=' + receipt['run_id'])
+        local.goto(output.as_uri())
+        for view in (page, local):
+            expect(view.locator('.stat[data-metric="Tasks"] .selection-note')).to_have_text(
+                '2 / 2 selected for metrics'
+            )
+            expect(view.locator('.stat[data-metric="Score"] .summary-number')).to_have_text(f'{score:.3f}')
+            eta = view.locator('.stat[data-metric="Token efficiency (η)"] .summary-number')
+            expect(eta).to_have_text(expected)
+            if known_tokens == 0:
+                eta.focus()
+                expect(view.get_by_role('tooltip')).to_contain_text('Token denominator is zero')
+    finally:
+        local.close()

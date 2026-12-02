@@ -1,4 +1,4 @@
 """Standalone PR Similarity basket collector."""
 
-__version__ = '0.3.5.4'
+__version__ = '0.3.5.6'
 __all__: tuple[str, ...] = ()

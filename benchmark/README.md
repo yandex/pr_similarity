@@ -73,6 +73,7 @@ Open the generated `report.html`.
 The header shows the generating benchmark version and `Local offline report`.
 File dialogs open unified diffs; **Diff / Full file** switches both Human and Agent
 panels to full source with highlighted changes. Both views work offline.
+The run summary shows token efficiency (η) for the current metric selection.
 Add `OPEN_BROWSER=1` to open it in a browser on a desktop machine.
 See [results and logs](docs/results.md), [resume and retry](docs/reference.md#resume-retries-progress-and-logging),
 [pricing](docs/pricing.md) and [publication](docs/publication.md).

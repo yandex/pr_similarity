@@ -279,8 +279,8 @@ Paths below have prefix `/api/v1`, except `GET /healthz`. Lists return
 `{"error":{"code":"...","message":"..."}}`, with no traceback or uploaded logs.
 The home UI requests 25 runs per basket. Pagination appears only above 25
 matching runs; if an old page offset becomes empty, it returns to the first page.
-Catalogue tag groups show five tags initially, with the remainder under `+N`;
-run-detail groups retain their seven-tag preview.
+Setup shows up to five tags on both the leaderboard and the run page. Select
+`+N` to expand the remaining tags.
 
 | Access | Method and path | Body / result |
 |---|---|---|
@@ -364,10 +364,14 @@ Both values are rounded only for display.
 Run filters use repeated `user`, `model`, `effort`, `setup`, `basket` values:
 OR within a filter, AND between filters. Other queries: `q` literal case-insensitive
 substring, `pinned=1`, UTC `from` and exclusive `to`, `sort`, `direction=asc|desc`,
-`offset`, `limit`. Sort keys: score, f1_files, display_name, created_at,
+`offset`, `limit`. Sort keys: score, eta, f1_files, display_name, created_at,
 selected_tasks, time, cost, total_tokens, cache_read, input, output, cache_write, reasoning.
-The UI offers Total Tokens for token sorting, using the selected aggregate
-`tokens.total.amount`. Category sort keys remain available to existing API clients.
+Run responses include `eta`, the selected score per billion tokens. With complete
+token coverage its denominator is `tokens.total.amount`. With partial coverage
+it uses `tokens.total.known_subtotal`, giving an upper bound for that score.
+A missing score or a missing or zero denominator yields `null`.
+`sort=eta` orders exact values and upper bounds together before display rounding.
+The Total Tokens sort also uses the full amount or known subtotal.
 Unknown values sort last in either direction; ties use creation time and run_id.
 
 Model labels and the Model filter use structured configured native inference:
@@ -381,16 +385,16 @@ owner metadata edits can change server Setup later. Unknown/unsupported effort
 stays explicit; effective values show their source and mixed/discrepancy status.
 Captured runtime configuration does not prove an option reached/applied at the
 provider. Basket generator provenance remains a separate population descriptor.
-`+N` expands tags in place. Metric selection survives navigation in browser session
+Metric selection survives navigation in browser session
 storage; it creates no account or private collection. Reset returns to defaults.
 
-The catalogue's Cost column shows USD amounts with two decimal places and a
-trailing dollar sign (for example, `0.01$`); unknown values remain `—`.
+The catalogue's Cost column shows USD amounts with two decimal places (for
+example, `$0.01`). Missing costs appear as `—`.
 API amounts and sorting retain their original precision.
 
-One Cost uses complete reprice when present; partial/unavailable reprice remains
-null without OpenCode fallback. Otherwise native OpenCode cost is used. Tooltip
-shows sources, coverage and known subtotal. Token categories are independent,
+Cost uses the selected saved reprice when present, otherwise the native OpenCode
+cost. Partial cost shows the known subtotal with a Partial badge. The tooltip
+explains the source and coverage. Token categories are independent,
 in order cache read/input/output/cache write/reasoning. Median time uses known
 final execution durations, excluding setup and previous retries. Unknown is null,
 not zero. The catalogue caches compact views for each status selection and reads
@@ -405,8 +409,8 @@ session storage from catalogue sorting and keeps expanded tasks and the run URL.
 All tasks remain listed regardless of the statuses used for run aggregates.
 File aggregation changes task scores and Score ordering. Unknown scores/tokens/
 time stay last in both directions, zero is known, and ties keep basket order.
-Scores use raw precision; Total Tokens uses the reported total; Agent Time uses
-only the final execution duration. Setup and earlier attempts are excluded.
+Scores use raw precision. Total Tokens uses the full amount or the known
+subtotal for partial measurements. Agent Time uses only the final execution duration. Setup and earlier attempts are excluded.
 
 `GET /runs/{run_id}/tasks` supports `sort=task_order|score|total_tokens|time` and
 `direction=asc|desc`, sorts the complete list before offset/limit, and adds
