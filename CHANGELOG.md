@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.5.6
+
+- Fix false truncation warnings in the viewer and standalone HTML diffs. An
+  oversized human or agent file no longer triggers a warning on the other panel.
+
 ## 0.3.5.5
 
 - Show token efficiency (η) on the leaderboard and in online and offline run

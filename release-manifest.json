@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "release_version": "0.3.5.5",
+  "release_version": "0.3.5.6",
   "files": [
     {
       "path": ".agents/skills/prsim-analyze-run/SKILL.md",
@@ -64,8 +64,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "size_bytes": 10208,
-      "sha256": "434cc70a231990be56100a0d979ad18c0d2030c78d1e94b29b123ebb887cf698",
+      "size_bytes": 10378,
+      "sha256": "d0cf8e79a120de579b83239a3a0e08e61594449fc89edc13d980f075f57e6022",
       "executable": false
     },
     {
@@ -245,7 +245,7 @@
     {
       "path": "basket_collector/pyproject.toml",
       "size_bytes": 1419,
-      "sha256": "eb99f1c3a2c8273ef449e049fdc2d8c664dab492ce04cd0040ff116e2f3ebaa2",
+      "sha256": "f84f75b9bb734fc31deae6cb53ecea2ca635dffe2998257d1f0f1d16c34c393b",
       "executable": false
     },
     {
@@ -257,7 +257,7 @@
     {
       "path": "basket_collector/src/__init__.py",
       "size_bytes": 104,
-      "sha256": "8dc1b3b6e3110775ae033e1a02579e0a308ba1e1195f72e2a209750538504410",
+      "sha256": "dc0ec08805279cf861b0f2fb47dd2ea600aa98c7b20601c6f9e99f5fd585b74d",
       "executable": false
     },
     {
@@ -1151,7 +1151,7 @@
     {
       "path": "benchmark/pyproject.toml",
       "size_bytes": 1884,
-      "sha256": "859016347b20d91ebd9d1683b911504f80204e2427332f22509d66dce31c6aa3",
+      "sha256": "3ae49f1b2500ad379ab0dc5281c5e8aa93398de45e881fc11f6d8d6e06d0b577",
       "executable": false
     },
     {
@@ -1169,7 +1169,7 @@
     {
       "path": "benchmark/src/__init__.py",
       "size_bytes": 90,
-      "sha256": "2569b5c806a69005a55ff19b804a1bdd6fcbf552fcd27bb60c745366388515a9",
+      "sha256": "27dfd195a5110ea15ca4c41512c464927e6eda69e4a156a72a4129b0ba89163d",
       "executable": false
     },
     {
@@ -1516,8 +1516,8 @@
     },
     {
       "path": "benchmark/src/presentation/file_views.py",
-      "size_bytes": 9131,
-      "sha256": "f469b8d84e32da590a5f4d3c51c7fe244ddb75b656025fee9dba93e47f17a404",
+      "size_bytes": 9084,
+      "sha256": "c9665f64506d4a9b717d75e65de8f728423053bc4a6599f7580c5c579b21324f",
       "executable": false
     },
     {
@@ -2435,7 +2435,7 @@
     {
       "path": "viewer/pyproject.toml",
       "size_bytes": 1083,
-      "sha256": "66f06c3e4a20cd3be4408e0e2bc28ac3819b31d254ff033f8ac7b504d913c4c5",
+      "sha256": "49fd62eb104ac93f201e5a2bf6e96358d53aa36582ec90dfb9903d748350cc24",
       "executable": false
     },
     {
@@ -2453,7 +2453,7 @@
     {
       "path": "viewer/src/__init__.py",
       "size_bytes": 92,
-      "sha256": "f0a54a536b15f96e486fa80886acc8c123e19f688db4ad63f7972825a1891239",
+      "sha256": "2cb6ca57cd3e08cfec4f1340a4a96a5a5342fb7e90110e00b347b0926947fc70",
       "executable": false
     },
     {
@@ -2692,8 +2692,8 @@
     },
     {
       "path": "viewer/src/presentation/file_views.py",
-      "size_bytes": 9131,
-      "sha256": "f469b8d84e32da590a5f4d3c51c7fe244ddb75b656025fee9dba93e47f17a404",
+      "size_bytes": 9084,
+      "sha256": "c9665f64506d4a9b717d75e65de8f728423053bc4a6599f7580c5c579b21324f",
       "executable": false
     },
     {
@@ -3202,8 +3202,8 @@
     },
     {
       "path": "viewer/tests/test_full_file.py",
-      "size_bytes": 3307,
-      "sha256": "915cf15551c01ed3a0533a8cd484c926461aa9cef37674a96c4c2444d327870e",
+      "size_bytes": 4702,
+      "sha256": "6fd91228df0fadd03552201b1216f2dee54cd9b01a6fce71a0bccdfb37c6d7ea",
       "executable": false
     },
     {
