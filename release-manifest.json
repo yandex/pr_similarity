@@ -946,8 +946,8 @@
     },
     {
       "path": "benchmark/docs/configuration.md",
-      "size_bytes": 9476,
-      "sha256": "d959a835eaaccea983181f4902c53ee193c06ac92cd869e0112486aa814c009d",
+      "size_bytes": 9917,
+      "sha256": "87de69597e7515bfb8f5f9fb85ef4f3cacd0e9e4f9716654204c39c36ca3564b",
       "executable": false
     },
     {
@@ -1180,8 +1180,8 @@
     },
     {
       "path": "benchmark/src/config.py",
-      "size_bytes": 14137,
-      "sha256": "24bc21c620211cb91bdd861f122f771d0c1269660ca55677ab418f61397421f4",
+      "size_bytes": 14155,
+      "sha256": "4cdee69d2d984e723d726d55564745b715abf612059b36ec4d72e4d808589822",
       "executable": false
     },
     {
@@ -1198,8 +1198,8 @@
     },
     {
       "path": "benchmark/src/execution/agent_input.py",
-      "size_bytes": 14170,
-      "sha256": "5c6c5a5451f06ac90d8639c06686c9353a35f58fcbf34ae1cd7443f0fb6057eb",
+      "size_bytes": 14188,
+      "sha256": "82a2ac478d3f87ed1e92c1bbdb946651140514ad1d8cb5dd10a7ef36b9c6abdc",
       "executable": false
     },
     {
@@ -1966,8 +1966,8 @@
     },
     {
       "path": "benchmark/tests/test_agent_input.py",
-      "size_bytes": 7977,
-      "sha256": "1ff29e678a8a38e2428275b43179e0fcdef0745a8ad0ccebda755755c826cbef",
+      "size_bytes": 9988,
+      "sha256": "9c3faa894f3619edc0e164b70f8935c055142d23a194bd53f9424e38f4a4c19f",
       "executable": false
     },
     {
@@ -2044,8 +2044,8 @@
     },
     {
       "path": "benchmark/tests/test_config.py",
-      "size_bytes": 11483,
-      "sha256": "081e7044d09a5ab1b8ef9d3ec6b43409abee710891d5e7e91ae53cca4070e24f",
+      "size_bytes": 13104,
+      "sha256": "2d506a9afa162d797f04541bffead4b397651bfae15bab1e571165db018fce07",
       "executable": false
     },
     {

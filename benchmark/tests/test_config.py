@@ -130,6 +130,38 @@ def test_native_instructions_are_content_bound(tmp_path: Path) -> None:
     assert load_config(path).identity() != before
 
 
+@pytest.mark.parametrize('changed', ['rules/root.md', 'rules/one/middle.md', 'rules/one/two/deep.md'])
+def test_recursive_instruction_glob_binds_files_at_every_depth(tmp_path: Path, changed: str) -> None:
+    """Rules selected by ** participate in resume identity at every directory depth."""
+    path = write_config(tmp_path)
+    for relative in ('rules/root.md', 'rules/one/middle.md', 'rules/one/two/deep.md'):
+        resource = tmp_path / relative
+        resource.parent.mkdir(parents=True, exist_ok=True)
+        resource.write_text(f'Instructions from {relative}.\n')
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['instructions'] = ['rules/**/*.md']
+    path.write_text(yaml.safe_dump(data))
+    before = load_config(path).identity()
+    (tmp_path / changed).write_text('Changed instructions.\n')
+    assert load_config(path).identity() != before
+
+
+def test_recursive_resource_glob_keeps_directory_symlink_rejection(tmp_path: Path) -> None:
+    """Expanding recursive resources must retain checks on copied directory contents."""
+    path = write_config(tmp_path)
+    directory = tmp_path / 'rules/one/two'
+    directory.mkdir(parents=True)
+    outside = tmp_path / 'outside.md'
+    outside.write_text('Outside instructions.\n')
+    (directory / 'linked.md').symlink_to(outside)
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['instructions'] = ['rules/**']
+    path.write_text(yaml.safe_dump(data))
+    with pytest.raises(BenchmarkError) as caught:
+        load_config(path)
+    assert caught.value.code == 'resource_symlink'
+
+
 @pytest.mark.parametrize(
     'env,credentials',
     [

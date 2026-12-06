@@ -10,6 +10,7 @@ from benchmark.config import RunConfig, load_config
 from benchmark.errors import BenchmarkError
 from benchmark.execution.agent_input import (
     freeze_agent_input,
+    install_agent_input,
     save_effective,
     validate_agent_input,
 )
@@ -142,6 +143,45 @@ def test_glob_resources_keep_their_single_semantic_input_slot(tmp_path: Path) ->
     selected = freeze_agent_input(run, config)
     instructions = validate_agent_input(run, selected, config.identity())['instructions']
     assert isinstance(instructions, list) and len(instructions) == 2
+
+
+@pytest.mark.parametrize('pattern', ['rules/**/*.md', 'rules/**/**/*.md'])
+def test_recursive_instruction_glob_freezes_and_installs_each_file_once(tmp_path: Path, pattern: str) -> None:
+    """Root and nested rules survive freezing and installation, without repeated ** duplicates."""
+    config_fixture(tmp_path)
+    contents = {
+        'root.md': b'Root instructions.\n',
+        'one/middle.md': b'Middle instructions.\n',
+        'one/two/deep.md': b'Deep instructions.\n',
+    }
+    for relative, content in contents.items():
+        resource = tmp_path / 'rules' / relative
+        resource.parent.mkdir(parents=True, exist_ok=True)
+        resource.write_bytes(content)
+    data = yaml.safe_load((tmp_path / 'agent.yaml').read_text())
+    data['agent']['config']['opencode_json']['instructions'] = [pattern]
+    (tmp_path / 'agent.yaml').write_text(yaml.safe_dump(data, sort_keys=False))
+    config = load_config(tmp_path / 'agent.yaml')
+    run = tmp_path / 'run'
+    run.mkdir()
+    selected = freeze_agent_input(run, config)
+    native = validate_agent_input(run, selected, config.identity())
+    instructions = native['instructions']
+    assert isinstance(instructions, list) and len(instructions) == len(contents)
+    expected = {Path(relative).name: content for relative, content in contents.items()}
+    frozen_contents = {}
+    for value in instructions:
+        assert isinstance(value, str)
+        frozen_contents[Path(value).name] = (run / 'agent' / value).read_bytes()
+    assert frozen_contents == expected
+    runtime = tmp_path / 'runtime'
+    installed = install_agent_input(run, selected, config.identity(), runtime)['instructions']
+    assert isinstance(installed, list) and len(installed) == len(contents)
+    installed_contents = {}
+    for value in installed:
+        assert isinstance(value, str)
+        installed_contents[Path(value).name] = (runtime / value.removeprefix('/benchmark-runtime/')).read_bytes()
+    assert installed_contents == expected
 
 
 def test_ten_task_preparations_use_one_frozen_input_without_rereading_host_resources(tmp_path: Path) -> None:

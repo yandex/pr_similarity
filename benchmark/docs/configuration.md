@@ -105,6 +105,14 @@ the frozen repository. A listed skill is available; actual use needs event/log
 or agent evidence. Operator skills in this repository's `.agents/` are separate
 from skills supplied to the agent being evaluated.
 
+Local resource patterns support recursive `**` matching: `rules/**/*.md` includes
+Markdown files directly in `rules/` and in nested directories. Matches are sorted,
+and duplicate matched paths within one pattern are removed. Separate configuration
+entries keep their order.
+
+If an older run used `**` and omitted matching files, the corrected resource set
+changes its resume identity. Start a new run instead of changing the frozen inputs.
+
 Setup is a script file, not an inline command string:
 
 ```yaml

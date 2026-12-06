@@ -55,7 +55,7 @@ def _native_resources(config: RunConfig, directory: Path) -> JsonObject:
             pattern = Path(parsed.path if parsed.scheme == 'file' else value).expanduser()
             if not pattern.is_absolute():
                 pattern = config.directory / pattern
-            matches = sorted(Path(item) for item in glob.glob(str(pattern)))
+            matches = sorted({Path(item) for item in glob.glob(str(pattern), recursive=True)})
             if not matches:
                 raise BenchmarkError('resource_missing', 'A declared local OpenCode resource disappeared.', exit_code=1)
             copied = []

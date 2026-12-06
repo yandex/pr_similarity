@@ -224,7 +224,7 @@ def _native_resources(native: JsonObject, directory: Path) -> tuple[JsonObject, 
                 continue
             raw_path = parsed.path if parsed.scheme == 'file' else value
             pattern = str(_path(raw_path, directory))
-            matches = sorted(Path(item) for item in glob.glob(pattern))
+            matches = sorted({Path(item) for item in glob.glob(pattern, recursive=True)})
             if not matches:
                 raise BenchmarkError('resource_missing', 'An explicitly configured local resource is missing.')
             items = []
