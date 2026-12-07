@@ -141,6 +141,9 @@ them. A host tool under your HOME, host virtualenv or host `/tmp` is not visible
 Install it into the private HOME, package nonsensitive files as declared local
 resources, or fetch pinned inputs in setup. Copied local resources reject symlinks.
 Pattern expansion also rejects directory symlinks before descending into them;
-unrelated file symlinks that do not match the pattern are ignored.
+unrelated file symlinks that do not match the pattern are ignored. All regular
+files in a selected directory are copied, including hidden files and files
+inside hidden subdirectories. Empty directories are omitted, and symlinks
+anywhere inside the selected directory are rejected.
 
 </details>

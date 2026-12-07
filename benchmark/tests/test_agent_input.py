@@ -186,9 +186,7 @@ def test_recursive_instruction_glob_freezes_and_installs_each_file_once(tmp_path
 
 @pytest.mark.parametrize('pattern', ['rules/**/*.md', 'rules/*/*.md'])
 @pytest.mark.parametrize('broken', [False, True])
-def test_unselected_file_symlink_does_not_block_instruction_glob(
-    tmp_path: Path, pattern: str, broken: bool
-) -> None:
+def test_unselected_file_symlink_does_not_block_instruction_glob(tmp_path: Path, pattern: str, broken: bool) -> None:
     """An unrelated file link cannot block or enter the selected instructions."""
     config_fixture(tmp_path)
     ordinary = tmp_path / 'rules/ordinary'
@@ -216,6 +214,104 @@ def test_unselected_file_symlink_does_not_block_instruction_glob(
     installed = install_agent_input(run, selected, config.identity(), runtime)['instructions']
     assert isinstance(installed, list) and len(installed) == 1 and isinstance(installed[0], str)
     assert (runtime / installed[0].removeprefix('/benchmark-runtime/')).read_bytes() == expected
+
+
+@pytest.mark.parametrize('pattern', ['rules/**', 'rules/**/**'])
+def test_recursive_skill_glob_omits_empty_directory_references(tmp_path: Path, pattern: str) -> None:
+    """An empty glob match cannot create an unbacked native resource reference."""
+    config_fixture(tmp_path)
+    shared = tmp_path / 'rules/shared'
+    (shared / 'empty').mkdir(parents=True)
+    content = b'A shared skill.\n'
+    (shared / 'SKILL.md').write_bytes(content)
+    path = tmp_path / 'agent.yaml'
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['skills']['paths'] = [pattern]
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    config = load_config(path)
+    run = tmp_path / 'run'
+    run.mkdir()
+    selected = freeze_agent_input(run, config)
+    native = validate_agent_input(run, selected, config.identity())
+    paths = native_object(native['skills'])['paths']
+    # The glob retains rules/, shared/ and SKILL.md, but omits the empty match.
+    assert isinstance(paths, list) and len(paths) == 3
+    assert all(isinstance(value, str) and not value.endswith('/empty') for value in paths)
+    frozen_skills = [receipt for receipt in selected.resources if receipt.path.endswith('/SKILL.md')]
+    assert len(frozen_skills) == 3
+    assert all((run / receipt.path).read_bytes() == content for receipt in frozen_skills)
+    moved = tmp_path / 'moved'
+    run.rename(moved)
+    runtime = tmp_path / 'runtime'
+    installed = install_agent_input(moved, selected, config.identity(), runtime)
+    installed_paths = native_object(installed['skills'])['paths']
+    assert isinstance(installed_paths, list) and len(installed_paths) == 3
+    for value in installed_paths:
+        assert isinstance(value, str)
+        assert (runtime / value.removeprefix('/benchmark-runtime/')).exists()
+    for receipt in frozen_skills:
+        assert (runtime / receipt.path.removeprefix('agent/')).read_bytes() == content
+    assert not list(runtime.rglob('empty'))
+
+
+@pytest.mark.parametrize('pattern', ['rules/**', 'rules'])
+def test_directory_resource_validation_preserves_component_order(tmp_path: Path, pattern: str) -> None:
+    """Sibling punctuation cannot reorder the files bound by a directory identity."""
+    config_fixture(tmp_path)
+    shared = tmp_path / 'rules/shared'
+    shared.mkdir(parents=True)
+    contents = {'shared/a.md': b'Nested rule.\n', 'shared-extra.md': b'Sibling rule.\n'}
+    for relative, content in contents.items():
+        (tmp_path / 'rules' / relative).write_bytes(content)
+    path = tmp_path / 'agent.yaml'
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['skills']['paths'] = [pattern]
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    config = load_config(path)
+    resource = next(item for item in config.identity().resources if item.field == 'paths')
+    assert [item.path for item in resource.files[:2]] == ['shared/a.md', 'shared-extra.md']
+    run = tmp_path / 'run'
+    run.mkdir()
+    selected = freeze_agent_input(run, config)
+    validate_agent_input(run, selected, config.identity())
+    runtime = tmp_path / 'runtime'
+    installed = install_agent_input(run, selected, config.identity(), runtime)
+    paths = native_object(installed['skills'])['paths']
+    assert isinstance(paths, list) and paths and isinstance(paths[0], str)
+    root = runtime / paths[0].removeprefix('/benchmark-runtime/')
+    assert {relative: (root / relative).read_bytes() for relative in contents} == contents
+    for value in paths:
+        assert isinstance(value, str)
+        assert (runtime / value.removeprefix('/benchmark-runtime/')).exists()
+
+
+@pytest.mark.parametrize(
+    ('pattern', 'expected_names'),
+    [('rules/**', {'show.md', '.hidden.md'}), ('rules/**/*.md', {'show.md'})],
+)
+def test_selected_directory_and_file_glob_have_distinct_hidden_file_behavior(
+    tmp_path: Path, pattern: str, expected_names: set[str]
+) -> None:
+    """Selecting a whole directory includes hidden files that a file glob excludes."""
+    config_fixture(tmp_path)
+    rules = tmp_path / 'rules'
+    rules.mkdir()
+    for name in ['show.md', '.hidden.md']:
+        (rules / name).write_text(f'Instructions from {name}.\n')
+    path = tmp_path / 'agent.yaml'
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['skills']['paths'] = [pattern]
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    config = load_config(path)
+    run = tmp_path / 'run'
+    run.mkdir()
+    selected = freeze_agent_input(run, config)
+    resources = [receipt for receipt in selected.resources if receipt.path.startswith('agent/resources/2-')]
+    assert {Path(receipt.path).name for receipt in resources} == expected_names
+    runtime = tmp_path / 'runtime'
+    install_agent_input(run, selected, config.identity(), runtime)
+    for receipt in resources:
+        assert (runtime / receipt.path.removeprefix('agent/')).read_bytes() == (run / receipt.path).read_bytes()
 
 
 def test_freeze_rejects_directory_symlink_added_after_config_validation(tmp_path: Path) -> None:

@@ -946,8 +946,8 @@
     },
     {
       "path": "benchmark/docs/configuration.md",
-      "size_bytes": 10327,
-      "sha256": "e18e433fbdce97bc6e8bc6ae7e93f99adb01611d5c4aa541e797248fcb421c89",
+      "size_bytes": 11077,
+      "sha256": "f3b2043712cc1ee4e3959e2abee2ad9d17b3b19e8f856250594afbf343aecf8e",
       "executable": false
     },
     {
@@ -958,8 +958,8 @@
     },
     {
       "path": "benchmark/docs/integrations.md",
-      "size_bytes": 7135,
-      "sha256": "042c0bc16166007fa177e19e703b8966af8aefbfceb3f315f5af994e2f5ea181",
+      "size_bytes": 7349,
+      "sha256": "e18dea0b4d1a97a2b985c2413e91f49621997b2e07c73893fd3affb5c4f88295",
       "executable": false
     },
     {
@@ -1180,8 +1180,8 @@
     },
     {
       "path": "benchmark/src/config.py",
-      "size_bytes": 14126,
-      "sha256": "3af276637c1f08dc0bf0ccd160de3db2c6be4b097fd700578c9ff25c9bb08e99",
+      "size_bytes": 14270,
+      "sha256": "e9e0a313269a48ec3147a63feb08d828e360781012f7d9fe89757ff5cae917bb",
       "executable": false
     },
     {
@@ -1198,8 +1198,8 @@
     },
     {
       "path": "benchmark/src/execution/agent_input.py",
-      "size_bytes": 14102,
-      "sha256": "ed59e74818fbf4d7b23f4bd812ad545189d89a3ace966a3d52a3df3427330da0",
+      "size_bytes": 14346,
+      "sha256": "d879d79ce901ab8799c88e9606dc085b0c8386c14cec3d7f19738f722d6ac576",
       "executable": false
     },
     {
@@ -1972,8 +1972,8 @@
     },
     {
       "path": "benchmark/tests/test_agent_input.py",
-      "size_bytes": 13852,
-      "sha256": "6670361badf2f61da0c4c289c8b9b3c0b4ecad60cf22df5c1ff9a51ba2da4d94",
+      "size_bytes": 18826,
+      "sha256": "8a30fe83a0dfc93be888dafae5cb6313bb1bd75951ab4af6c72bcaf45b033d65",
       "executable": false
     },
     {
@@ -2050,8 +2050,8 @@
     },
     {
       "path": "benchmark/tests/test_config.py",
-      "size_bytes": 14042,
-      "sha256": "842a744014a5c6c04ff3683e4c4a8d31086e998c6321996048e1ee595a546cf2",
+      "size_bytes": 15941,
+      "sha256": "f4d37fe78350fb6f5b611d9986cd23d727724a4e53dc1ac0e2c748616ef11f3d",
       "executable": false
     },
     {
@@ -2116,8 +2116,8 @@
     },
     {
       "path": "benchmark/tests/test_local_resources.py",
-      "size_bytes": 6117,
-      "sha256": "31eb564479412b09eb38749d88a69b2a595957e87d379482b4f9bc9de8693fbd",
+      "size_bytes": 6301,
+      "sha256": "05af6957409d584ef5794c1e882db8bf2da4cb321c4ee773ff18c609042e3efc",
       "executable": false
     },
     {
@@ -2908,8 +2908,8 @@
     },
     {
       "path": "viewer/src/validation/agent_input.py",
-      "size_bytes": 8699,
-      "sha256": "0a0fe9fd85b9b9033c54cc7e659b86756209dc85f58586cac01abf808c2eb82d",
+      "size_bytes": 8754,
+      "sha256": "79bb2451cfd65197678cd43a063accb3c9f666f64faedc9c513c35a8e091a7fc",
       "executable": false
     },
     {
@@ -3178,8 +3178,8 @@
     },
     {
       "path": "viewer/tests/test_contracts.py",
-      "size_bytes": 6757,
-      "sha256": "2c1d08f85f81349af93ea28c16ff19b8d1915088cc7e07eb45be5035960a89c7",
+      "size_bytes": 8880,
+      "sha256": "28b1c6e345cbd18f934d6f5e7d313b79c9d95633d76baba9c56d21a1e42c7266",
       "executable": false
     },
     {

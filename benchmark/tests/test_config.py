@@ -146,6 +146,48 @@ def test_recursive_instruction_glob_binds_files_at_every_depth(tmp_path: Path, c
     assert load_config(path).identity() != before
 
 
+@pytest.mark.parametrize('pattern', ['rules', 'rules/**'])
+def test_empty_local_resource_is_rejected_before_freezing(tmp_path: Path, pattern: str) -> None:
+    """A resource must contribute a file to the portable frozen input."""
+    path = write_config(tmp_path)
+    (tmp_path / 'rules/one/two').mkdir(parents=True)
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['skills'] = {'paths': [pattern]}
+    path.write_text(yaml.safe_dump(data))
+    with pytest.raises(BenchmarkError) as caught:
+        load_config(path)
+    assert caught.value.code == 'resource_missing'
+
+
+def test_empty_matches_do_not_change_resource_identity(tmp_path: Path) -> None:
+    """Empty matches before and after file-bearing matches add no frozen content."""
+    path = write_config(tmp_path)
+    skill = tmp_path / 'rules/shared/SKILL.md'
+    skill.parent.mkdir(parents=True)
+    skill.write_text('Read the task.\n')
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['skills'] = {'paths': ['rules/**']}
+    path.write_text(yaml.safe_dump(data))
+    before = load_config(path).identity()
+    for relative in ('rules/aaa', 'rules/shared/empty', 'rules/zzz'):
+        (tmp_path / relative).mkdir()
+    assert load_config(path).identity() == before
+
+
+def test_symlink_only_resource_is_not_treated_as_empty(tmp_path: Path) -> None:
+    """Reject a broken link inside a selected directory before checking for files."""
+    path = write_config(tmp_path)
+    rules = tmp_path / 'rules'
+    rules.mkdir()
+    (rules / 'linked.md').symlink_to('../missing.md')
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['skills'] = {'paths': ['rules']}
+    path.write_text(yaml.safe_dump(data))
+    with pytest.raises(BenchmarkError) as caught:
+        load_config(path)
+    assert caught.value.code == 'resource_symlink'
+
+
 def test_recursive_resource_glob_keeps_directory_symlink_rejection(tmp_path: Path) -> None:
     """Expanding recursive resources must retain checks on copied directory contents."""
     path = write_config(tmp_path)

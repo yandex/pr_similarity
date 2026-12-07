@@ -1,6 +1,7 @@
 """Local resource globs preserve matching semantics without traversing links."""
 
 import os
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -95,7 +96,8 @@ def test_directory_symlinks_are_rejected_before_target_is_scanned(
     external = tmp_path / 'extra'
     original_scandir = os.scandir
 
-    def checked_scandir(path: Path):
+    def checked_scandir(path: str | os.PathLike[str]) -> Iterator[os.DirEntry[str]]:
+        """Guard both paths into the external directory, then return the real scandir iterator."""
         candidate = Path(path)
         assert not candidate.is_relative_to(link), 'The glob descended through the directory symlink.'
         assert not candidate.is_relative_to(external), 'The glob scanned the external resource directory.'

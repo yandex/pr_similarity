@@ -240,6 +240,8 @@ def _native_resources(native: JsonObject, directory: Path) -> tuple[JsonObject, 
                             )
                 else:
                     items.append(ResourceFile(path='', sha256=_resource_file(path)))
+            if not items:
+                raise BenchmarkError('resource_missing', 'A declared local resource must contain at least one file.')
             receipt = IdentityResource(field=key, index=index, files=items)
             receipts.append(receipt)
             normalized.append({'resource': receipt.to_wire()})

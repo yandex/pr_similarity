@@ -5,7 +5,7 @@ import os
 import re
 import shutil
 from importlib.resources import files
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 from benchmark.config import RunConfig, _identity_native, _native_secrets
@@ -62,6 +62,7 @@ def _native_resources(config: RunConfig, directory: Path) -> JsonObject:
                 target = directory / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 if source.is_dir():
+                    before = len(copied)
                     shutil.copytree(source, target, symlinks=True)
                     for child in sorted(target.rglob('*')):
                         if child.is_symlink():
@@ -74,6 +75,9 @@ def _native_resources(config: RunConfig, directory: Path) -> JsonObject:
                                     path=child.relative_to(target).as_posix(), sha256=bytes_sha256(child.read_bytes())
                                 )
                             )
+                    # Frozen resources record files; an empty directory has no receipt.
+                    if len(copied) == before:
+                        continue
                 else:
                     shutil.copyfile(source, target)
                     copied.append(ResourceFile(path='', sha256=bytes_sha256(target.read_bytes())))
@@ -222,7 +226,7 @@ def validate_agent_input(directory: Path, selected: ReportAgentInput, identity: 
                 normalized.append({'resource': {'field': key, 'index': index, 'files': groups[owner]}})
             assert isinstance(raw, str)
             root = 'agent/' + raw
-            matches = sorted(p for p in files if p == root or p.startswith(root + '/'))
+            matches = sorted((p for p in files if p == root or p.startswith(root + '/')), key=PurePosixPath)
             if not matches:
                 raise BenchmarkError('resource_missing', 'Native resource is absent from frozen input.')
             for path in matches:
