@@ -120,12 +120,13 @@ def test_recursive_pattern_rejects_a_directory_symlink_loop(tmp_path: Path) -> N
     assert caught.value.code == 'resource_symlink'
 
 
-def test_terminal_file_symlink_is_rejected(tmp_path: Path) -> None:
+@pytest.mark.parametrize('pattern', ['rules/*.md', 'rules/**/*.md', 'rules/**'])
+def test_terminal_file_symlink_is_rejected(tmp_path: Path, pattern: str) -> None:
     """A matching symlink is invalid even when its target is a regular file."""
     write_resources(tmp_path, ['rules/root.md', 'outside.md'])
     (tmp_path / 'rules/linked.md').symlink_to('../outside.md')
 
     with pytest.raises(BenchmarkError) as caught:
-        expand_local_resources('rules/*.md', tmp_path)
+        expand_local_resources(pattern, tmp_path)
 
     assert caught.value.code == 'resource_symlink'

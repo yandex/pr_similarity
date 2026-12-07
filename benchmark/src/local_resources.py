@@ -7,7 +7,7 @@ from benchmark.errors import BenchmarkError
 
 
 def _reject_symlink(path: Path) -> None:
-    """Check before inspecting a candidate's type or descending into it."""
+    """Reject a selected link before reading its contents or descending into it."""
     if path.is_symlink():
         raise BenchmarkError('resource_symlink', 'Local resource paths must not traverse symlinks.')
 
@@ -41,15 +41,19 @@ def expand_local_resources(value: str, directory: Path) -> list[Path]:
             continue
         component = parts[index]
         if component != '**':
-            pending.extend((path / name, index + 1) for name in glob.glob(component, root_dir=path))
+            for name in glob.glob(component, root_dir=path):
+                child = path / name
+                if index + 1 == len(parts) or child.is_dir():
+                    pending.append((child, index + 1))
             continue
         # ** can match no directories, or continue through real subdirectories.
         pending.append((path, index + 1))
         for name in glob.glob('*', root_dir=path):
             child = path / name
-            _reject_symlink(child)
             if child.is_dir():
+                _reject_symlink(child)
                 pending.append((child, index))
             elif index + 1 == len(parts):
+                _reject_symlink(child)
                 matches.add(child)
     return sorted(matches)

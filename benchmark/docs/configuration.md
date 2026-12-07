@@ -110,11 +110,12 @@ Markdown files directly in `rules/` and in nested directories. Matches are sorte
 and duplicate matched paths within one pattern are removed. Separate configuration
 entries keep their order.
 
-Expansion rejects symbolic links before following them, including links in a
-pattern's directory prefix and links encountered while matching `**`. This check
-runs both when loading the configuration and when freezing the agent input. Use
-real resource directories and files. Hidden paths still require an explicit
-leading dot in the matching component.
+Expansion rejects matching symbolic links and directory symlinks it would
+traverse, including links in a pattern's directory prefix. Non-matching file
+symlinks are ignored like other non-matching files. This check runs both when
+loading the configuration and when freezing the agent input. Use real resource
+directories and files. Hidden paths still require an explicit leading dot in
+the matching component.
 
 If an older run used `**` and omitted matching files, the corrected resource set
 changes its resume identity. Start a new run instead of changing the frozen inputs.

@@ -184,6 +184,40 @@ def test_recursive_instruction_glob_freezes_and_installs_each_file_once(tmp_path
     assert installed_contents == expected
 
 
+@pytest.mark.parametrize('pattern', ['rules/**/*.md', 'rules/*/*.md'])
+@pytest.mark.parametrize('broken', [False, True])
+def test_unselected_file_symlink_does_not_block_instruction_glob(
+    tmp_path: Path, pattern: str, broken: bool
+) -> None:
+    """An unrelated file link cannot block or enter the selected instructions."""
+    config_fixture(tmp_path)
+    ordinary = tmp_path / 'rules/ordinary'
+    ordinary.mkdir(parents=True)
+    expected = b'Ordinary instructions.\n'
+    (ordinary / 'middle.md').write_bytes(expected)
+    external = b'Unselected image bytes.\n'
+    (tmp_path / 'outside.png').write_bytes(external)
+    target = '../missing.png' if broken else '../outside.png'
+    (tmp_path / 'rules/asset.png').symlink_to(target)
+    path = tmp_path / 'agent.yaml'
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['instructions'] = [pattern]
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    config = load_config(path)
+    run = tmp_path / 'run'
+    run.mkdir()
+    selected = freeze_agent_input(run, config)
+    instructions = validate_agent_input(run, selected, config.identity())['instructions']
+    assert isinstance(instructions, list) and len(instructions) == 1
+    assert isinstance(instructions[0], str)
+    assert (run / 'agent' / instructions[0]).read_bytes() == expected
+    assert all(child.read_bytes() != external for child in (run / 'agent').rglob('*') if child.is_file())
+    runtime = tmp_path / 'runtime'
+    installed = install_agent_input(run, selected, config.identity(), runtime)['instructions']
+    assert isinstance(installed, list) and len(installed) == 1 and isinstance(installed[0], str)
+    assert (runtime / installed[0].removeprefix('/benchmark-runtime/')).read_bytes() == expected
+
+
 def test_freeze_rejects_directory_symlink_added_after_config_validation(tmp_path: Path) -> None:
     """A newly linked directory is rejected before its instructions are copied."""
     config_fixture(tmp_path)
