@@ -1,6 +1,8 @@
 """Frozen native inputs retain meaning, resource ownership and relocatability."""
 
 import json
+import os
+import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -86,6 +88,100 @@ def test_changed_resource_after_loader_cannot_enter_frozen_input(tmp_path: Path)
     run.mkdir()
     with pytest.raises(BenchmarkError, match='resource'):
         freeze_agent_input(run, config)
+
+
+@pytest.mark.parametrize('pattern', ['rules/**/*.md', 'rules'])
+def test_freeze_rejects_resource_replaced_by_fifo_before_copying(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pattern: str
+) -> None:
+    """A file replaced by a pipe after loading cannot enter a copy or byte read."""
+    config_fixture(tmp_path)
+    ordinary = tmp_path / 'rules/ordinary'
+    ordinary.mkdir(parents=True)
+    (ordinary / 'middle.md').write_text('Ordinary instructions.\n')
+    fifo = tmp_path / 'rules/root.md'
+    fifo.write_text('Instructions before validation.\n')
+    path = tmp_path / 'agent.yaml'
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['instructions'] = [pattern]
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    config = load_config(path)
+    fifo.unlink()
+    os.mkfifo(fifo)
+    original_read = Path.read_bytes
+    original_copy = shutil.copyfile
+
+    def checked_read(resource: Path) -> bytes:
+        """Keep the regression bounded even if freezing attempts to hash the pipe."""
+        assert not resource.is_fifo(), 'Freezing tried to read a FIFO.'
+        return original_read(resource)
+
+    def checked_copy(
+        source: str | os.PathLike[str], target: str | os.PathLike[str], *, follow_symlinks: bool = True
+    ) -> str | os.PathLike[str]:
+        """Reject attempted pipe copies before delegating regular files to shutil."""
+        assert not Path(source).is_fifo(), 'Freezing tried to copy a FIFO.'
+        return original_copy(source, target, follow_symlinks=follow_symlinks)
+
+    monkeypatch.setattr(Path, 'read_bytes', checked_read)
+    monkeypatch.setattr(shutil, 'copyfile', checked_copy)
+    run = tmp_path / 'run'
+    run.mkdir()
+    with pytest.raises(BenchmarkError) as caught:
+        freeze_agent_input(run, config)
+    assert caught.value.code == 'resource_type'
+    assert caught.value.paths == [str(fifo)]
+    assert str(fifo) in caught.value.message
+
+
+@pytest.mark.parametrize('field', ['instructions_file', 'setup'])
+def test_freeze_rejects_harness_resource_replaced_by_fifo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    """Recheck custom instructions and setup scripts before freezing their bytes."""
+    config_fixture(tmp_path)
+    fifo = tmp_path / 'resource.txt'
+    fifo.write_text('Instructions before validation.\n')
+    path = tmp_path / 'agent.yaml'
+    data = yaml.safe_load(path.read_text())
+    data['agent'][field] = {'script': fifo.name} if field == 'setup' else fifo.name
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    config = load_config(path)
+    fifo.unlink()
+    os.mkfifo(fifo)
+    original_read = Path.read_bytes
+
+    def checked_read(resource: Path) -> bytes:
+        """Fail immediately if the changed host file reaches a read."""
+        assert not resource.is_fifo(), 'Freezing tried to read a FIFO.'
+        return original_read(resource)
+
+    monkeypatch.setattr(Path, 'read_bytes', checked_read)
+    run = tmp_path / 'run'
+    run.mkdir()
+    with pytest.raises(BenchmarkError) as caught:
+        freeze_agent_input(run, config)
+    assert caught.value.code == 'resource_type'
+    assert caught.value.paths == [str(fifo)]
+    assert str(fifo) in caught.value.message
+
+
+def test_zero_byte_local_resource_still_freezes_and_installs(tmp_path: Path) -> None:
+    """An empty regular file remains a valid resource distinct from an empty directory."""
+    config_fixture(tmp_path)
+    (tmp_path / 'rules.md').write_bytes(b'')
+    config = load_config(tmp_path / 'agent.yaml')
+    run = tmp_path / 'run'
+    run.mkdir()
+    selected = freeze_agent_input(run, config)
+    native = validate_agent_input(run, selected, config.identity())
+    instructions = native['instructions']
+    assert isinstance(instructions, list) and len(instructions) == 1 and isinstance(instructions[0], str)
+    assert (run / 'agent' / instructions[0]).read_bytes() == b''
+    runtime = tmp_path / 'runtime'
+    installed = install_agent_input(run, selected, config.identity(), runtime)['instructions']
+    assert isinstance(installed, list) and len(installed) == 1 and isinstance(installed[0], str)
+    assert (runtime / installed[0].removeprefix('/benchmark-runtime/')).read_bytes() == b''
 
 
 @pytest.mark.parametrize('field', ['model', 'permission', 'resource', 'foreign', 'secret'])

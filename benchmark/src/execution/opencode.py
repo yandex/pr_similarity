@@ -20,6 +20,7 @@ from benchmark.execution.provider_errors import classify_provider_error
 from benchmark.execution.sandbox import Sandbox
 from benchmark.execution.transcript import Transcript
 from benchmark.json_types import JsonObject
+from benchmark.local_resources import read_local_resource, require_regular_file
 from benchmark.models.base import WireModel, json_value
 from benchmark.models.evidence import StreamReceipt
 from benchmark.models.report import ReportAgentInput, ReportError
@@ -145,7 +146,9 @@ class Invocation:
         elif agent.instructions_file is None:
             instructions = files('benchmark').joinpath('resources', 'task_instructions.txt').read_text(encoding='utf-8')
         else:
-            instructions = Path(agent.instructions_file).read_text(encoding='utf-8')
+            path = Path(agent.instructions_file)
+            require_regular_file(path)
+            instructions = path.read_text(encoding='utf-8')
         if bytes_sha256(instructions.encode('utf-8')) != self.config.identity().instructions.sha256:
             raise BenchmarkError('resource_changed', 'Task instructions changed after config validation.', exit_code=1)
         prompt = (instructions + '\n\n' + task).encode('utf-8')
@@ -172,7 +175,7 @@ class Invocation:
             },
         )
         if agent.setup is not None and self.run_directory is None:
-            content = Path(agent.setup.script).read_bytes()
+            content = read_local_resource(Path(agent.setup.script))
             setup_identity = self.config.identity().setup
             assert setup_identity is not None
             if bytes_sha256(content) != setup_identity.sha256:

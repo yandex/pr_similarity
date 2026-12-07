@@ -1,9 +1,26 @@
-"""Expand local resource patterns without following symbolic links."""
+"""Local resource matching and regular-file input checks."""
 
 import glob
+import stat
 from pathlib import Path
 
 from benchmark.errors import BenchmarkError
+
+
+def require_regular_file(path: Path) -> None:
+    """Reject special files before IO; preserve the caller's handling of stat errors."""
+    if not stat.S_ISREG(path.stat().st_mode):
+        raise BenchmarkError(
+            'resource_type',
+            f'Local resource must be a regular file: {str(path)!r}.',
+            paths=[str(path)],
+        )
+
+
+def read_local_resource(path: Path) -> bytes:
+    """Read a declared resource only after confirming that it is a regular file."""
+    require_regular_file(path)
+    return path.read_bytes()
 
 
 def _reject_symlink(path: Path) -> None:

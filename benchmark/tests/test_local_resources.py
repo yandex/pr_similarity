@@ -1,10 +1,12 @@
 """Local resource globs preserve matching semantics without traversing links."""
 
 import os
+import stat
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
+from benchmark import local_resources
 from benchmark.errors import BenchmarkError
 from benchmark.local_resources import expand_local_resources
 
@@ -132,3 +134,86 @@ def test_terminal_file_symlink_is_rejected(tmp_path: Path, pattern: str) -> None
         expand_local_resources(pattern, tmp_path)
 
     assert caught.value.code == 'resource_symlink'
+
+
+def test_read_local_resource_rejects_fifo_before_reading(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A selected named pipe must fail before a blocking read can begin."""
+    fifo = tmp_path / 'rule.md'
+    os.mkfifo(fifo)
+    original_read = Path.read_bytes
+
+    def checked_read(path: Path) -> bytes:
+        """Turn an attempted FIFO read into an immediate test failure."""
+        assert path != fifo, 'The resource reader tried to read a FIFO.'
+        return original_read(path)
+
+    monkeypatch.setattr(Path, 'read_bytes', checked_read)
+    with pytest.raises(BenchmarkError) as caught:
+        local_resources.read_local_resource(fifo)
+    assert caught.value.code == 'resource_type'
+    assert caught.value.paths == [str(fifo)]
+    assert repr(str(fifo)) in caught.value.message
+
+
+@pytest.mark.parametrize('kind', [stat.S_IFCHR, stat.S_IFBLK, stat.S_IFSOCK])
+def test_resource_reader_rejects_special_file_modes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: int) -> None:
+    """Devices and sockets are rejected without creating or opening privileged nodes."""
+    resource = tmp_path / 'rule.md'
+    resource.write_bytes(b'Ordinary fixture bytes.\n')
+    original_stat = Path.stat
+    original_read = Path.read_bytes
+
+    def checked_stat(path: Path, *, follow_symlinks: bool = True) -> os.stat_result:
+        """Keep real metadata except for the selected fixture's file type."""
+        result = original_stat(path, follow_symlinks=follow_symlinks)
+        if path != resource:
+            return result
+        values = list(result)
+        values[stat.ST_MODE] = kind | stat.S_IMODE(result.st_mode)
+        return os.stat_result(values)
+
+    def checked_read(path: Path) -> bytes:
+        """Prove type validation happens before the selected file is opened."""
+        assert path != resource, 'The resource reader tried to read a special file.'
+        return original_read(path)
+
+    monkeypatch.setattr(Path, 'stat', checked_stat)
+    monkeypatch.setattr(Path, 'read_bytes', checked_read)
+    with pytest.raises(BenchmarkError) as caught:
+        local_resources.read_local_resource(resource)
+    assert caught.value.code == 'resource_type'
+    assert caught.value.paths == [str(resource)]
+
+
+def test_regular_resource_guard_rejects_directory(tmp_path: Path) -> None:
+    """A directory can be selected by a glob but cannot be read as a file."""
+    directory = tmp_path / 'rules'
+    directory.mkdir()
+    with pytest.raises(BenchmarkError) as caught:
+        local_resources.require_regular_file(directory)
+    assert caught.value.code == 'resource_type'
+    assert caught.value.paths == [str(directory)]
+
+
+@pytest.mark.parametrize('operation', ['require_regular_file', 'read_local_resource'])
+def test_missing_resource_keeps_oserror_boundary(tmp_path: Path, operation: str) -> None:
+    """Callers retain ownership of missing-path diagnostics."""
+    with pytest.raises(FileNotFoundError):
+        getattr(local_resources, operation)(tmp_path / 'missing.md')
+
+
+@pytest.mark.parametrize('content', [b'', b'Ordinary instructions.\n'])
+def test_resource_reader_preserves_regular_file_bytes(tmp_path: Path, content: bytes) -> None:
+    """A zero-byte regular file remains a valid resource."""
+    path = tmp_path / 'rule.md'
+    path.write_bytes(content)
+    local_resources.require_regular_file(path)
+    assert local_resources.read_local_resource(path) == content
+
+
+@pytest.mark.parametrize('pattern', ['rules/**/*.md', 'rules/*/*.md'])
+def test_unselected_fifo_does_not_block_file_patterns(tmp_path: Path, pattern: str) -> None:
+    """An unrelated pipe cannot broaden a file pattern or prevent its matches."""
+    expected = write_resources(tmp_path, ['rules/ordinary/middle.md'])
+    os.mkfifo(tmp_path / 'rules/asset.png')
+    assert expand_local_resources(pattern, tmp_path) == expected

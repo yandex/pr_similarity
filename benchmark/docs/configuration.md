@@ -116,6 +116,11 @@ symlinks are ignored like other non-matching files. This check runs both when
 loading the configuration and when freezing the agent input. Use real resource
 directories and files.
 
+Local resources must be regular files or directories containing regular files.
+Named pipes (FIFOs), sockets and device files are rejected before reading or
+copying, including when they are inside a selected directory. The error identifies
+the invalid path. Task instructions and setup scripts must also be regular files.
+
 Glob matching skips hidden entries unless the matching component starts with a
 dot. All regular files in a matched directory are copied recursively, including
 hidden files and files inside hidden subdirectories; symlinks anywhere inside

@@ -1,5 +1,6 @@
 """Observable configuration validation and resume identity invariants."""
 
+import os
 import shutil
 from pathlib import Path
 
@@ -144,6 +145,66 @@ def test_recursive_instruction_glob_binds_files_at_every_depth(tmp_path: Path, c
     before = load_config(path).identity()
     (tmp_path / changed).write_text('Changed instructions.\n')
     assert load_config(path).identity() != before
+
+
+@pytest.mark.parametrize('field', ['instructions', 'plugin', 'skills'])
+@pytest.mark.parametrize('pattern', ['rules/**/*.md', 'rules/**', 'rules'])
+def test_local_resources_reject_fifo_before_reading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str, pattern: str
+) -> None:
+    """A selected pipe or a pipe inside a selected directory cannot reach hashing."""
+    path = write_config(tmp_path)
+    ordinary = tmp_path / 'rules/ordinary'
+    ordinary.mkdir(parents=True)
+    (ordinary / 'middle.md').write_text('Ordinary instructions.\n')
+    fifo = tmp_path / 'rules/root.md'
+    os.mkfifo(fifo)
+    data = yaml.safe_load(path.read_text())
+    native = data['agent']['config']['opencode_json']
+    if field == 'skills':
+        native['skills'] = {'paths': [pattern]}
+    else:
+        native[field] = ['./' + pattern if field == 'plugin' else pattern]
+    path.write_text(yaml.safe_dump(data))
+    original_read = Path.read_bytes
+
+    def checked_read(resource: Path) -> bytes:
+        """Fail immediately instead of opening a FIFO and blocking the test process."""
+        assert not resource.is_fifo(), 'The loader tried to read a FIFO.'
+        return original_read(resource)
+
+    monkeypatch.setattr(Path, 'read_bytes', checked_read)
+    with pytest.raises(BenchmarkError) as caught:
+        load_config(path)
+    assert caught.value.code == 'resource_type'
+    assert caught.value.paths == [str(fifo)]
+    assert str(fifo) in caught.value.message
+
+
+@pytest.mark.parametrize('field', ['instructions_file', 'setup'])
+def test_harness_resources_reject_fifo_before_reading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    """Custom task instructions and setup scripts obey the same regular-file boundary."""
+    path = write_config(tmp_path)
+    fifo = tmp_path / 'resource.txt'
+    os.mkfifo(fifo)
+    data = yaml.safe_load(path.read_text())
+    data['agent'][field] = {'script': fifo.name} if field == 'setup' else fifo.name
+    path.write_text(yaml.safe_dump(data))
+    original_read = Path.read_bytes
+
+    def checked_read(resource: Path) -> bytes:
+        """Stop an attempted pipe read before the operating system can block."""
+        assert not resource.is_fifo(), 'The loader tried to read a FIFO.'
+        return original_read(resource)
+
+    monkeypatch.setattr(Path, 'read_bytes', checked_read)
+    with pytest.raises(BenchmarkError) as caught:
+        load_config(path)
+    assert caught.value.code == 'resource_type'
+    assert caught.value.paths == [str(fifo)]
+    assert str(fifo) in caught.value.message
 
 
 @pytest.mark.parametrize('pattern', ['rules', 'rules/**'])

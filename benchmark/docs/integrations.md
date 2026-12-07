@@ -139,7 +139,8 @@ socket, custom PATH, or a persistent setup daemon. The launcher owns `HOME`,
 import/prefix controls (including `PYTHONPATH` and `PYTHONHOME`); config bindings cannot replace
 them. A host tool under your HOME, host virtualenv or host `/tmp` is not visible.
 Install it into the private HOME, package nonsensitive files as declared local
-resources, or fetch pinned inputs in setup. Copied local resources reject symlinks.
+resources, or fetch pinned inputs in setup. Copied local resources reject symlinks
+and special files such as named pipes, sockets and devices.
 Pattern expansion also rejects directory symlinks before descending into them;
 unrelated file symlinks that do not match the pattern are ignored. All regular
 files in a selected directory are copied, including hidden files and files
