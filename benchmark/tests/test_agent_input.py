@@ -184,6 +184,51 @@ def test_recursive_instruction_glob_freezes_and_installs_each_file_once(tmp_path
     assert installed_contents == expected
 
 
+def test_freeze_rejects_directory_symlink_added_after_config_validation(tmp_path: Path) -> None:
+    """A newly linked directory is rejected before its instructions are copied."""
+    config_fixture(tmp_path)
+    ordinary = tmp_path / 'rules/ordinary'
+    ordinary.mkdir(parents=True)
+    (ordinary / 'middle.md').write_text('Ordinary instructions.\n')
+    extra = tmp_path / 'extra/nested'
+    extra.mkdir(parents=True)
+    external = b'External instructions.\n'
+    (extra / 'external.md').write_bytes(external)
+    path = tmp_path / 'agent.yaml'
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['instructions'] = ['rules/**/*.md']
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    config = load_config(path)
+    (tmp_path / 'rules/link').symlink_to('../extra', target_is_directory=True)
+    run = tmp_path / 'run'
+    run.mkdir()
+    with pytest.raises(BenchmarkError) as caught:
+        freeze_agent_input(run, config)
+    assert all(child.read_bytes() != external for child in (run / 'agent').rglob('*') if child.is_file())
+    assert caught.value.code == 'resource_symlink'
+
+
+def test_freeze_rejects_directory_replaced_by_symlink_with_identical_files(tmp_path: Path) -> None:
+    """Matching bytes cannot hide a directory swapped for a symlink after loading."""
+    config_fixture(tmp_path)
+    ordinary = tmp_path / 'rules/ordinary'
+    ordinary.mkdir(parents=True)
+    (ordinary / 'middle.md').write_text('Ordinary instructions.\n')
+    path = tmp_path / 'agent.yaml'
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['instructions'] = ['rules/**/*.md']
+    path.write_text(yaml.safe_dump(data, sort_keys=False))
+    config = load_config(path)
+    ordinary.rename(tmp_path / 'extra')
+    ordinary.symlink_to('../extra', target_is_directory=True)
+    run = tmp_path / 'run'
+    run.mkdir()
+    with pytest.raises(BenchmarkError) as caught:
+        freeze_agent_input(run, config)
+    assert caught.value.code == 'resource_symlink'
+    assert not list((run / 'agent').rglob('middle.md'))
+
+
 def test_ten_task_preparations_use_one_frozen_input_without_rereading_host_resources(tmp_path: Path) -> None:
     """Each private launcher uses the frozen snapshot; durable resources stay shared."""
     config = config_fixture(tmp_path)

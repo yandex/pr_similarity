@@ -1,0 +1,55 @@
+"""Expand local resource patterns without following symbolic links."""
+
+import glob
+from pathlib import Path
+
+from benchmark.errors import BenchmarkError
+
+
+def _reject_symlink(path: Path) -> None:
+    """Check before inspecting a candidate's type or descending into it."""
+    if path.is_symlink():
+        raise BenchmarkError('resource_symlink', 'Local resource paths must not traverse symlinks.')
+
+
+def expand_local_resources(value: str, directory: Path) -> list[Path]:
+    """Return sorted, unique glob matches, rejecting symlinks during expansion.
+
+    Keep the config directory literal and check path components before traversal;
+    resolving the complete pattern first would hide symlinks in its prefix.
+    Ordinary components retain glob's wildcard and hidden-file semantics.
+    """
+    pattern = Path(value).expanduser()
+    root = Path(pattern.anchor) if pattern.is_absolute() else directory.absolute()
+    parts = pattern.parts[1:] if pattern.is_absolute() else pattern.parts
+    for ancestor in reversed((root, *root.parents)):
+        _reject_symlink(ancestor)
+    pending = [(root, 0)]
+    visited: set[tuple[Path, int]] = set()
+    matches: set[Path] = set()
+    while pending:
+        path, index = pending.pop()
+        if (path, index) in visited:
+            continue
+        visited.add((path, index))
+        _reject_symlink(path)
+        if index == len(parts):
+            if path.exists():
+                matches.add(path)
+            continue
+        if not path.is_dir():
+            continue
+        component = parts[index]
+        if component != '**':
+            pending.extend((path / name, index + 1) for name in glob.glob(component, root_dir=path))
+            continue
+        # ** can match no directories, or continue through real subdirectories.
+        pending.append((path, index + 1))
+        for name in glob.glob('*', root_dir=path):
+            child = path / name
+            _reject_symlink(child)
+            if child.is_dir():
+                pending.append((child, index))
+            elif index + 1 == len(parts):
+                matches.add(child)
+    return sorted(matches)

@@ -1,7 +1,6 @@
 """Strict run configuration and content-based resume identity."""
 
 import copy
-import glob
 import math
 import os
 import re
@@ -14,6 +13,7 @@ import yaml
 from benchmark.errors import BenchmarkError
 from benchmark.execution.python_runtime import PYTHON_CONTROLS
 from benchmark.json_types import JsonObject, JsonValue
+from benchmark.local_resources import expand_local_resources
 from benchmark.models.config import Configuration
 from benchmark.models.evidence import (
     ConfigIdentity,
@@ -223,8 +223,7 @@ def _native_resources(native: JsonObject, directory: Path) -> tuple[JsonObject, 
                 normalized.append(value)  # A package version remains a native dependency input.
                 continue
             raw_path = parsed.path if parsed.scheme == 'file' else value
-            pattern = str(_path(raw_path, directory))
-            matches = sorted({Path(item) for item in glob.glob(pattern, recursive=True)})
+            matches = expand_local_resources(raw_path, directory)
             if not matches:
                 raise BenchmarkError('resource_missing', 'An explicitly configured local resource is missing.')
             items = []

@@ -162,6 +162,25 @@ def test_recursive_resource_glob_keeps_directory_symlink_rejection(tmp_path: Pat
     assert caught.value.code == 'resource_symlink'
 
 
+@pytest.mark.parametrize('pattern', ['rules/**/*.md', 'rules/**/**/*.md'])
+def test_recursive_instruction_glob_rejects_directory_symlink(tmp_path: Path, pattern: str) -> None:
+    """Matching a file must not traverse a symlink before resource validation."""
+    path = write_config(tmp_path)
+    ordinary = tmp_path / 'rules/ordinary'
+    ordinary.mkdir(parents=True)
+    (ordinary / 'middle.md').write_text('Ordinary instructions.\n')
+    extra = tmp_path / 'extra/nested'
+    extra.mkdir(parents=True)
+    (extra / 'external.md').write_text('External instructions.\n')
+    (tmp_path / 'rules/link').symlink_to('../extra', target_is_directory=True)
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['instructions'] = [pattern]
+    path.write_text(yaml.safe_dump(data))
+    with pytest.raises(BenchmarkError) as caught:
+        load_config(path)
+    assert caught.value.code == 'resource_symlink'
+
+
 @pytest.mark.parametrize(
     'env,credentials',
     [

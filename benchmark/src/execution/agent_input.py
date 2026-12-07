@@ -1,7 +1,6 @@
 """Portable frozen native inputs and shared effective snapshots owned by one run."""
 
 import copy
-import glob
 import os
 import re
 import shutil
@@ -12,6 +11,7 @@ from urllib.parse import urlsplit
 from benchmark.config import RunConfig, _identity_native, _native_secrets
 from benchmark.errors import BenchmarkError
 from benchmark.json_types import JsonObject, JsonValue
+from benchmark.local_resources import expand_local_resources
 from benchmark.models.evidence import BenchmarkSettings, ConfigIdentity, ResourceFile
 from benchmark.models.report import ReportAgentInput
 from benchmark.persistence.artifact_refs import (
@@ -52,10 +52,8 @@ def _native_resources(config: RunConfig, directory: Path) -> JsonObject:
             if plugin and not (parsed.scheme == 'file' or value.startswith(('.', '/', '~'))):
                 rewritten.append(value)
                 continue
-            pattern = Path(parsed.path if parsed.scheme == 'file' else value).expanduser()
-            if not pattern.is_absolute():
-                pattern = config.directory / pattern
-            matches = sorted({Path(item) for item in glob.glob(str(pattern), recursive=True)})
+            raw_path = parsed.path if parsed.scheme == 'file' else value
+            matches = expand_local_resources(raw_path, config.directory)
             if not matches:
                 raise BenchmarkError('resource_missing', 'A declared local OpenCode resource disappeared.', exit_code=1)
             copied = []
