@@ -1,7 +1,6 @@
 """Strict run configuration and content-based resume identity."""
 
 import copy
-import glob
 import math
 import os
 import re
@@ -14,6 +13,7 @@ import yaml
 from benchmark.errors import BenchmarkError
 from benchmark.execution.python_runtime import PYTHON_CONTROLS
 from benchmark.json_types import JsonObject, JsonValue
+from benchmark.local_resources import expand_local_resources, read_local_resource
 from benchmark.models.config import Configuration
 from benchmark.models.evidence import (
     ConfigIdentity,
@@ -123,7 +123,7 @@ def _path(value: str, directory: Path) -> Path:
 def _resource_file(path: Path) -> str:
     """Hash a declared local resource with stable relative file identity."""
     try:
-        return bytes_sha256(path.read_bytes())
+        return bytes_sha256(read_local_resource(path))
     except OSError as exc:
         raise BenchmarkError(
             'resource_missing', 'Cannot read a configured resource; check its path and permissions.'
@@ -223,8 +223,7 @@ def _native_resources(native: JsonObject, directory: Path) -> tuple[JsonObject, 
                 normalized.append(value)  # A package version remains a native dependency input.
                 continue
             raw_path = parsed.path if parsed.scheme == 'file' else value
-            pattern = str(_path(raw_path, directory))
-            matches = sorted(Path(item) for item in glob.glob(pattern))
+            matches = expand_local_resources(raw_path, directory)
             if not matches:
                 raise BenchmarkError('resource_missing', 'An explicitly configured local resource is missing.')
             items = []
@@ -235,12 +234,14 @@ def _native_resources(native: JsonObject, directory: Path) -> tuple[JsonObject, 
                             raise BenchmarkError(
                                 'resource_symlink', 'Local resource directories must not contain symlinks.'
                             )
-                        if child.is_file():
+                        if not child.is_dir():
                             items.append(
                                 ResourceFile(path=child.relative_to(path).as_posix(), sha256=_resource_file(child))
                             )
                 else:
                     items.append(ResourceFile(path='', sha256=_resource_file(path)))
+            if not items:
+                raise BenchmarkError('resource_missing', 'A declared local resource must contain at least one file.')
             receipt = IdentityResource(field=key, index=index, files=items)
             receipts.append(receipt)
             normalized.append({'resource': receipt.to_wire()})
@@ -306,7 +307,7 @@ def load_config(path: Path, *, workers: int | None = None) -> RunConfig:
         instructions = _path(agent.instructions_file, directory)
         agent.instructions_file = str(instructions)
         try:
-            content = instructions.read_bytes()
+            content = read_local_resource(instructions)
             content.decode('utf-8')
         except (OSError, UnicodeError) as exc:
             raise BenchmarkError('resource_missing', 'Instructions must be a readable UTF-8 file.') from exc

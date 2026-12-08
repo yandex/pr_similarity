@@ -1,9 +1,11 @@
 """A real pinned binary receives native config inside the actual sandbox."""
 
 import json
+import os
 import sys
 import threading
 from pathlib import Path
+from typing import IO, Any
 
 import pytest
 import yaml
@@ -75,6 +77,50 @@ def test_changed_setup_cannot_mismatch_identity(tmp_path: Path) -> None:
     with pytest.raises(BenchmarkError) as caught:
         invocation.prepare('Task: fixture')
     assert caught.value.code == 'resource_changed'
+
+
+@pytest.mark.parametrize('field', ['instructions_file', 'setup'])
+def test_legacy_preparation_rejects_resource_replaced_by_fifo(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    """The unfrozen preparation path must reject a FIFO before opening it."""
+    source = tmp_path / 'source'
+    source.mkdir()
+    resource = tmp_path / 'resource.txt'
+    resource.write_text('Original resource.\n')
+    agent = {
+        'name': 'test',
+        'runtime': 'opencode:v1.18.33',
+        'config': {'opencode_json': {}},
+        field: {'script': str(resource)} if field == 'setup' else str(resource),
+    }
+    path = tmp_path / 'config.yaml'
+    path.write_text(yaml.safe_dump({'schema_version': 1, 'agent': agent}))
+    config = load_config(path)
+    resource.unlink()
+    os.mkfifo(resource)
+    original_open = Path.open
+
+    def checked_open(
+        path: Path,
+        mode: str = 'r',
+        buffering: int = -1,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> IO[Any]:
+        """Fail before opening the FIFO, while allowing real reads of other files."""
+        assert path != resource, 'Preparation attempted to open a FIFO.'
+        return original_open(path, mode=mode, buffering=buffering, encoding=encoding, errors=errors, newline=newline)
+
+    monkeypatch.setattr(Path, 'open', checked_open)
+    sandbox = Sandbox('/usr/bin/bwrap', source, source, tmp_path / 'home', tmp_path / 'runtime', Path('/usr/bin/true'))
+    invocation = Invocation(config, sandbox, tmp_path / 'artifacts', tmp_path / 'logs')
+    with pytest.raises(BenchmarkError) as caught:
+        invocation.prepare('Task: fixture')
+    assert caught.value.code == 'resource_type'
+    assert str(resource) in caught.value.message
+    assert caught.value.paths == [str(resource)]
 
 
 def test_native_instruction_copy_is_relocated_and_verified(tmp_path: Path) -> None:

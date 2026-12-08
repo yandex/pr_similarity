@@ -105,6 +105,38 @@ the frozen repository. A listed skill is available; actual use needs event/log
 or agent evidence. Operator skills in this repository's `.agents/` are separate
 from skills supplied to the agent being evaluated.
 
+Local resource patterns support recursive `**` matching: `rules/**/*.md` includes
+Markdown files directly in `rules/` and in nested directories. Matches are sorted,
+and duplicate matched paths within one pattern are removed. Separate configuration
+entries keep their order.
+
+Expansion rejects matching symbolic links and directory symlinks it would
+traverse, including links in a pattern's directory prefix. Non-matching file
+symlinks are ignored like other non-matching files. This check runs both when
+loading the configuration and when freezing the agent input. Use real resource
+directories and files.
+
+Local resources must be regular files or directories containing regular files.
+Named pipes (FIFOs), sockets and device files are rejected before reading or
+copying, including when they are inside a selected directory. The error identifies
+the invalid path. Task instructions and setup scripts must also be regular files.
+
+Glob matching skips hidden entries unless the matching component starts with a
+dot. All regular files in a matched directory are copied recursively, including
+hidden files and files inside hidden subdirectories; symlinks anywhere inside
+that directory are rejected. For example, with `rules/show.md` and `rules/.hidden.md`,
+`skills.paths: ["rules/**"]` selects `rules/` itself and copies both files.
+`instructions: ["rules/**/*.md"]` selects only `show.md` from this tree. Choose
+a file pattern when you want to share selected files rather than whole directories.
+
+Empty directories are omitted from the paths supplied to OpenCode and are not
+preserved in the agent's resource tree. Each local resource entry must select at
+least one regular file, directly or inside a matched directory; otherwise
+configuration loading fails.
+
+If an older run used `**` and omitted matching files, the corrected resource set
+changes its resume identity. Start a new run instead of changing the frozen inputs.
+
 Setup is a script file, not an inline command string:
 
 ```yaml

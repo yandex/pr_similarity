@@ -14,7 +14,7 @@ from viewer.errors import ViewerError
 from viewer.models import JsonObject, JsonValue
 from viewer.models.evidence import ArtifactReceipt
 from viewer.models.report import ReportAgentInput
-from viewer.util import digest, parse_json, safe_path
+from viewer.util import digest, json_bytes, parse_json, safe_path
 from viewer.validation.agent_input import validate_agent_input
 from viewer.validation.archive import validate_archive
 
@@ -156,3 +156,49 @@ def test_identity_members_retain_original_failure_boundary(
     with pytest.raises(error_type) as raised:
         validate_agent_input(selected, identity, inventory, files.__getitem__)
     assert str(raised.value) == message
+
+
+@pytest.mark.parametrize('sibling', ['shared-extra.md', 'shared.md', 'shared0.md'])
+def test_resource_directory_retains_producer_order_and_rejects_rehashed_tampering(sibling: str) -> None:
+    """Accept component-ordered file identities without accepting altered resource bytes."""
+    root = 'agent/resources/2-0-0/rules/'
+    contents = {'shared/a.md': b'Nested rule.\n', sibling: b'Sibling rule.\n'}
+    resource: JsonObject = {
+        'field': 'paths',
+        'index': 0,
+        'files': [{'path': path, 'sha256': digest(content)} for path, content in contents.items()],
+    }
+    native = {'skills': {'paths': ['resources/2-0-0/rules']}}
+    identity: JsonObject = {
+        'native_config': {'skills': {'paths': [{'resource': resource}]}},
+        'instructions': {'sha256': digest(b'')},
+        'resources': [resource],
+        'setup': None,
+    }
+    files = {
+        'agent/opencode.json': json_bytes(native),
+        'agent/task_instructions.txt': b'',
+        **{root + path: content for path, content in contents.items()},
+    }
+
+    def snapshot() -> tuple[ReportAgentInput, dict[str, ArtifactReceipt]]:
+        """Rebuild all receipts so semantic validation must bind the original identity."""
+        inventory = {
+            path: ArtifactReceipt(path=path, size_bytes=len(content), sha256=digest(content))
+            for path, content in files.items()
+        }
+        selected = ReportAgentInput.model_validate(
+            {
+                'config': inventory['agent/opencode.json'].to_wire(),
+                'resources': [item.to_wire() for path, item in inventory.items() if path != 'agent/opencode.json'],
+            }
+        )
+        return selected, inventory
+
+    selected, inventory = snapshot()
+    assert validate_agent_input(selected, identity, inventory, files.__getitem__) == native
+    files[root + 'shared/a.md'] = b'Changed after freezing.\n'
+    selected, inventory = snapshot()
+    with pytest.raises(ViewerError) as raised:
+        validate_agent_input(selected, identity, inventory, files.__getitem__)
+    assert raised.value.code == 'agent_input_mismatch'

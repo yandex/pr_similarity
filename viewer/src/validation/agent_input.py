@@ -2,6 +2,7 @@
 
 import re
 from collections.abc import Callable, Mapping
+from pathlib import PurePosixPath
 
 from viewer.errors import ViewerError
 from viewer.models import JsonObject, JsonValue
@@ -160,7 +161,7 @@ def validate_agent_input(
                 normalized.append({'resource': {'field': key, 'index': index, 'files': groups[owner]}})
             assert isinstance(raw, str)
             root = 'agent/' + raw
-            matches = sorted(p for p in files if p == root or p.startswith(root + '/'))
+            matches = sorted((p for p in files if p == root or p.startswith(root + '/')), key=PurePosixPath)
             if not matches:
                 raise ViewerError('resource_missing', 'Native resource is absent from frozen input.')
             for path in matches:

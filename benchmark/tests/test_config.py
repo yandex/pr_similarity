@@ -1,5 +1,6 @@
 """Observable configuration validation and resume identity invariants."""
 
+import os
 import shutil
 from pathlib import Path
 
@@ -128,6 +129,159 @@ def test_native_instructions_are_content_bound(tmp_path: Path) -> None:
     before = load_config(path).identity()
     instructions.write_text('Use different rules.\n')
     assert load_config(path).identity() != before
+
+
+@pytest.mark.parametrize('changed', ['rules/root.md', 'rules/one/middle.md', 'rules/one/two/deep.md'])
+def test_recursive_instruction_glob_binds_files_at_every_depth(tmp_path: Path, changed: str) -> None:
+    """Rules selected by ** participate in resume identity at every directory depth."""
+    path = write_config(tmp_path)
+    for relative in ('rules/root.md', 'rules/one/middle.md', 'rules/one/two/deep.md'):
+        resource = tmp_path / relative
+        resource.parent.mkdir(parents=True, exist_ok=True)
+        resource.write_text(f'Instructions from {relative}.\n')
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['instructions'] = ['rules/**/*.md']
+    path.write_text(yaml.safe_dump(data))
+    before = load_config(path).identity()
+    (tmp_path / changed).write_text('Changed instructions.\n')
+    assert load_config(path).identity() != before
+
+
+@pytest.mark.parametrize('field', ['instructions', 'plugin', 'skills'])
+@pytest.mark.parametrize('pattern', ['rules/**/*.md', 'rules/**', 'rules'])
+def test_local_resources_reject_fifo_before_reading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str, pattern: str
+) -> None:
+    """A selected pipe or a pipe inside a selected directory cannot reach hashing."""
+    path = write_config(tmp_path)
+    ordinary = tmp_path / 'rules/ordinary'
+    ordinary.mkdir(parents=True)
+    (ordinary / 'middle.md').write_text('Ordinary instructions.\n')
+    fifo = tmp_path / 'rules/root.md'
+    os.mkfifo(fifo)
+    data = yaml.safe_load(path.read_text())
+    native = data['agent']['config']['opencode_json']
+    if field == 'skills':
+        native['skills'] = {'paths': [pattern]}
+    else:
+        native[field] = ['./' + pattern if field == 'plugin' else pattern]
+    path.write_text(yaml.safe_dump(data))
+    original_read = Path.read_bytes
+
+    def checked_read(resource: Path) -> bytes:
+        """Fail immediately instead of opening a FIFO and blocking the test process."""
+        assert not resource.is_fifo(), 'The loader tried to read a FIFO.'
+        return original_read(resource)
+
+    monkeypatch.setattr(Path, 'read_bytes', checked_read)
+    with pytest.raises(BenchmarkError) as caught:
+        load_config(path)
+    assert caught.value.code == 'resource_type'
+    assert caught.value.paths == [str(fifo)]
+    assert str(fifo) in caught.value.message
+
+
+@pytest.mark.parametrize('field', ['instructions_file', 'setup'])
+def test_harness_resources_reject_fifo_before_reading(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    """Custom task instructions and setup scripts obey the same regular-file boundary."""
+    path = write_config(tmp_path)
+    fifo = tmp_path / 'resource.txt'
+    os.mkfifo(fifo)
+    data = yaml.safe_load(path.read_text())
+    data['agent'][field] = {'script': fifo.name} if field == 'setup' else fifo.name
+    path.write_text(yaml.safe_dump(data))
+    original_read = Path.read_bytes
+
+    def checked_read(resource: Path) -> bytes:
+        """Stop an attempted pipe read before the operating system can block."""
+        assert not resource.is_fifo(), 'The loader tried to read a FIFO.'
+        return original_read(resource)
+
+    monkeypatch.setattr(Path, 'read_bytes', checked_read)
+    with pytest.raises(BenchmarkError) as caught:
+        load_config(path)
+    assert caught.value.code == 'resource_type'
+    assert caught.value.paths == [str(fifo)]
+    assert str(fifo) in caught.value.message
+
+
+@pytest.mark.parametrize('pattern', ['rules', 'rules/**'])
+def test_empty_local_resource_is_rejected_before_freezing(tmp_path: Path, pattern: str) -> None:
+    """A resource must contribute a file to the portable frozen input."""
+    path = write_config(tmp_path)
+    (tmp_path / 'rules/one/two').mkdir(parents=True)
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['skills'] = {'paths': [pattern]}
+    path.write_text(yaml.safe_dump(data))
+    with pytest.raises(BenchmarkError) as caught:
+        load_config(path)
+    assert caught.value.code == 'resource_missing'
+
+
+def test_empty_matches_do_not_change_resource_identity(tmp_path: Path) -> None:
+    """Empty matches before and after file-bearing matches add no frozen content."""
+    path = write_config(tmp_path)
+    skill = tmp_path / 'rules/shared/SKILL.md'
+    skill.parent.mkdir(parents=True)
+    skill.write_text('Read the task.\n')
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['skills'] = {'paths': ['rules/**']}
+    path.write_text(yaml.safe_dump(data))
+    before = load_config(path).identity()
+    for relative in ('rules/aaa', 'rules/shared/empty', 'rules/zzz'):
+        (tmp_path / relative).mkdir()
+    assert load_config(path).identity() == before
+
+
+def test_symlink_only_resource_is_not_treated_as_empty(tmp_path: Path) -> None:
+    """Reject a broken link inside a selected directory before checking for files."""
+    path = write_config(tmp_path)
+    rules = tmp_path / 'rules'
+    rules.mkdir()
+    (rules / 'linked.md').symlink_to('../missing.md')
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['skills'] = {'paths': ['rules']}
+    path.write_text(yaml.safe_dump(data))
+    with pytest.raises(BenchmarkError) as caught:
+        load_config(path)
+    assert caught.value.code == 'resource_symlink'
+
+
+def test_recursive_resource_glob_keeps_directory_symlink_rejection(tmp_path: Path) -> None:
+    """Expanding recursive resources must retain checks on copied directory contents."""
+    path = write_config(tmp_path)
+    directory = tmp_path / 'rules/one/two'
+    directory.mkdir(parents=True)
+    outside = tmp_path / 'outside.md'
+    outside.write_text('Outside instructions.\n')
+    (directory / 'linked.md').symlink_to(outside)
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['instructions'] = ['rules/**']
+    path.write_text(yaml.safe_dump(data))
+    with pytest.raises(BenchmarkError) as caught:
+        load_config(path)
+    assert caught.value.code == 'resource_symlink'
+
+
+@pytest.mark.parametrize('pattern', ['rules/**/*.md', 'rules/**/**/*.md'])
+def test_recursive_instruction_glob_rejects_directory_symlink(tmp_path: Path, pattern: str) -> None:
+    """Matching a file must not traverse a symlink before resource validation."""
+    path = write_config(tmp_path)
+    ordinary = tmp_path / 'rules/ordinary'
+    ordinary.mkdir(parents=True)
+    (ordinary / 'middle.md').write_text('Ordinary instructions.\n')
+    extra = tmp_path / 'extra/nested'
+    extra.mkdir(parents=True)
+    (extra / 'external.md').write_text('External instructions.\n')
+    (tmp_path / 'rules/link').symlink_to('../extra', target_is_directory=True)
+    data = yaml.safe_load(path.read_text())
+    data['agent']['config']['opencode_json']['instructions'] = [pattern]
+    path.write_text(yaml.safe_dump(data))
+    with pytest.raises(BenchmarkError) as caught:
+        load_config(path)
+    assert caught.value.code == 'resource_symlink'
 
 
 @pytest.mark.parametrize(

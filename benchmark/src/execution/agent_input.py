@@ -1,17 +1,17 @@
 """Portable frozen native inputs and shared effective snapshots owned by one run."""
 
 import copy
-import glob
 import os
 import re
 import shutil
 from importlib.resources import files
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 from benchmark.config import RunConfig, _identity_native, _native_secrets
 from benchmark.errors import BenchmarkError
 from benchmark.json_types import JsonObject, JsonValue
+from benchmark.local_resources import expand_local_resources, read_local_resource, require_regular_file
 from benchmark.models.evidence import BenchmarkSettings, ConfigIdentity, ResourceFile
 from benchmark.models.report import ReportAgentInput
 from benchmark.persistence.artifact_refs import (
@@ -26,6 +26,12 @@ from benchmark.persistence.storage import (
     document_bytes,
     write_json,
 )
+
+
+def _copy_regular_resource(source: str, target: str) -> str:
+    """Check directory members before copy2 opens them, preserving copytree metadata."""
+    require_regular_file(Path(source))
+    return shutil.copy2(source, target)
 
 
 def _native_resources(config: RunConfig, directory: Path) -> JsonObject:
@@ -52,10 +58,8 @@ def _native_resources(config: RunConfig, directory: Path) -> JsonObject:
             if plugin and not (parsed.scheme == 'file' or value.startswith(('.', '/', '~'))):
                 rewritten.append(value)
                 continue
-            pattern = Path(parsed.path if parsed.scheme == 'file' else value).expanduser()
-            if not pattern.is_absolute():
-                pattern = config.directory / pattern
-            matches = sorted(Path(item) for item in glob.glob(str(pattern)))
+            raw_path = parsed.path if parsed.scheme == 'file' else value
+            matches = expand_local_resources(raw_path, config.directory)
             if not matches:
                 raise BenchmarkError('resource_missing', 'A declared local OpenCode resource disappeared.', exit_code=1)
             copied = []
@@ -64,7 +68,8 @@ def _native_resources(config: RunConfig, directory: Path) -> JsonObject:
                 target = directory / relative
                 target.parent.mkdir(parents=True, exist_ok=True)
                 if source.is_dir():
-                    shutil.copytree(source, target, symlinks=True)
+                    before = len(copied)
+                    shutil.copytree(source, target, symlinks=True, copy_function=_copy_regular_resource)
                     for child in sorted(target.rglob('*')):
                         if child.is_symlink():
                             raise BenchmarkError(
@@ -76,7 +81,11 @@ def _native_resources(config: RunConfig, directory: Path) -> JsonObject:
                                     path=child.relative_to(target).as_posix(), sha256=bytes_sha256(child.read_bytes())
                                 )
                             )
+                    # Frozen resources record files; an empty directory has no receipt.
+                    if len(copied) == before:
+                        continue
                 else:
+                    require_regular_file(source)
                     shutil.copyfile(source, target)
                     copied.append(ResourceFile(path='', sha256=bytes_sha256(target.read_bytes())))
                 destination = '/benchmark-runtime/' + relative
@@ -128,13 +137,13 @@ def freeze_agent_input(directory: Path, config: RunConfig) -> ReportAgentInput:
 
         content = files('benchmark').joinpath('resources/task_instructions.txt').read_bytes()
     else:
-        content = Path(instructions).read_bytes()
+        content = read_local_resource(Path(instructions))
     if bytes_sha256(content) != identity.instructions.sha256:
         raise BenchmarkError('resource_changed', 'Task instructions changed after config validation.')
     atomic_write(agent / 'task_instructions.txt', content)
     setup = config.data.agent.setup
     if setup is not None:
-        content = Path(setup.script).read_bytes()
+        content = read_local_resource(Path(setup.script))
         assert identity.setup is not None
         if bytes_sha256(content) != identity.setup.sha256:
             raise BenchmarkError('resource_changed', 'Setup resource changed after config validation.')
@@ -224,7 +233,7 @@ def validate_agent_input(directory: Path, selected: ReportAgentInput, identity: 
                 normalized.append({'resource': {'field': key, 'index': index, 'files': groups[owner]}})
             assert isinstance(raw, str)
             root = 'agent/' + raw
-            matches = sorted(p for p in files if p == root or p.startswith(root + '/'))
+            matches = sorted((p for p in files if p == root or p.startswith(root + '/')), key=PurePosixPath)
             if not matches:
                 raise BenchmarkError('resource_missing', 'Native resource is absent from frozen input.')
             for path in matches:
