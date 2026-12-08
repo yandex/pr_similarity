@@ -1,10 +1,59 @@
 """Local resource matching and regular-file input checks."""
 
 import glob
+import re
 import stat
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 from benchmark.errors import BenchmarkError
+
+
+def file_uri_path(value: str, *, glob_pattern: bool = False) -> str:
+    """Decode a local POSIX file URI once, keeping encoded glob characters literal.
+
+    Only input patterns preserve unescaped glob syntax. Runtime URI consumers
+    need the decoded filename, without glob escaping. Frozen portable references
+    use a separate literal format and must not pass through this function.
+    """
+    message = 'Local file URIs require an absolute UTF-8 path and no remote host, query or fragment.'
+    if not value.lower().startswith('file:') or any(ord(char) < 32 or ord(char) == 127 for char in value):
+        raise BenchmarkError('resource_uri', message)
+    try:
+        parsed = urlsplit(value)
+        if (
+            parsed.netloc.lower() not in ('', 'localhost')
+            or not parsed.path.startswith('/')
+            or '?' in value
+            or '#' in value
+            or re.search(r'%(?![0-9a-fA-F]{2})|%2[fF]', parsed.path)
+        ):
+            raise ValueError('unsupported file URI')
+        path = unquote(parsed.path, errors='strict')
+        if '\x00' in path:
+            raise ValueError('NUL in file URI')
+    except (ValueError, UnicodeError) as error:
+        raise BenchmarkError('resource_uri', message) from error
+    if glob_pattern:
+        return re.sub(
+            r'(?:%[0-9a-fA-F]{2})+',
+            lambda match: glob.escape(unquote(match.group(), errors='strict')),
+            parsed.path,
+        )
+    return path
+
+
+def local_resource_pattern(value: str, *, plugin: bool = False) -> str | None:
+    """Select local paths/URI patterns, leaving native dependencies unchanged."""
+    try:
+        parsed = urlsplit(value)
+    except ValueError as error:
+        raise BenchmarkError('resource_uri', 'Cannot parse the configured resource URI.') from error
+    if parsed.scheme in ('http', 'https') or value.startswith('{env:'):
+        return None
+    if plugin and not (parsed.scheme == 'file' or value.startswith(('.', '/', '~'))):
+        return None
+    return file_uri_path(value, glob_pattern=True) if parsed.scheme == 'file' else value
 
 
 def require_regular_file(path: Path) -> None:
