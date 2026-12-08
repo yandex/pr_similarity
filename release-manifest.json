@@ -2158,8 +2158,8 @@
     },
     {
       "path": "benchmark/tests/test_opencode.py",
-      "size_bytes": 12837,
-      "sha256": "b883602d5546b74e243bdd1f7733c8ca9bcce43cfe5ad193b1adb741eb02def2",
+      "size_bytes": 13053,
+      "sha256": "4c27196525fa9c12ffb71c98b5a9f4e0ff24b9678b2600c607d2995fc6277e81",
       "executable": false
     },
     {

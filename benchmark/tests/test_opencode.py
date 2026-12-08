@@ -101,10 +101,17 @@ def test_legacy_preparation_rejects_resource_replaced_by_fifo(
     os.mkfifo(resource)
     original_open = Path.open
 
-    def checked_open(path: Path, *args: Any, **kwargs: Any) -> IO[Any]:
+    def checked_open(
+        path: Path,
+        mode: str = 'r',
+        buffering: int = -1,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
+    ) -> IO[Any]:
         """Fail before opening the FIFO, while allowing real reads of other files."""
         assert path != resource, 'Preparation attempted to open a FIFO.'
-        return original_open(path, *args, **kwargs)
+        return original_open(path, mode=mode, buffering=buffering, encoding=encoding, errors=errors, newline=newline)
 
     monkeypatch.setattr(Path, 'open', checked_open)
     sandbox = Sandbox('/usr/bin/bwrap', source, source, tmp_path / 'home', tmp_path / 'runtime', Path('/usr/bin/true'))
