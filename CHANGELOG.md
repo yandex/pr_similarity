@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.3.6
+
+Changes since 0.3.5:
+
+- Local agent resources now support recursive globs. For example, `rules/**/*.md`
+  includes Markdown files directly under `rules/` and at every depth below it.
+  Repeated matches within a pattern are included once. If the corrected pattern
+  selects more files than an older run used, start a new run.
+- The benchmark rejects symlinks selected or traversed by a resource glob and
+  special files such as named pipes before reading or copying them. Selecting a
+  whole directory includes its hidden files and omits empty directories from
+  the installed input. The benchmark and viewer now validate directory contents
+  in the same order used to compute the configuration identity.
+- The leaderboard and run reports show token efficiency (score per billion
+  agent tokens). A positive partial token count gives an upper bound when the
+  score is known. The leaderboard can sort by this metric. Online and offline
+  reports also show each task's weight and contribution to the run score, plus
+  the source and coverage of cost estimates.
+- The leaderboard fits the widest expanded basket. Side-by-side diffs in the
+  viewer and standalone HTML now show truncation warnings only on the affected
+  side.
+- Viewer Settings groups server and storage measurements, operation activity,
+  and basket controls. Storage cards stay visible during refresh and retain the
+  last complete measurement if a new inventory cannot finish.
+
 ## 0.3.5.6
 
 - Fix false truncation warnings in the viewer and standalone HTML diffs. An
