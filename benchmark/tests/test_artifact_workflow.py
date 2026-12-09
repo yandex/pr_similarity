@@ -41,6 +41,7 @@ from benchmark.validation.basket import load_basket
 from benchmark.validation.contracts import validate_document
 from benchmark.validation.triplet_paths import triplet_path
 from benchmark.vcs.git import GitCache
+from host_requirements import require_proc_children
 from test_basket import FixtureBasket, payload
 from test_pricing import policy
 from test_workspace import git
@@ -474,6 +475,8 @@ def test_sigkill_recovers_only_state_owned_native_facts(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, boundary: str, basket_version: int
 ) -> None:
     """Real process crashes never replay a complete seal/outcome or double-account saved usage."""
+    if boundary == 'native':
+        require_proc_children()
     inputs = _inputs(tmp_path, basket_version)
     config = inputs.config
     if boundary == 'native':
