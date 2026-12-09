@@ -9,6 +9,76 @@ from urllib.parse import unquote, urlsplit
 from benchmark.errors import BenchmarkError
 
 
+def _file_uri_glob_class(members: list[tuple[str, bool]]) -> str:
+    """Render decoded class members without promoting encoded punctuation to syntax."""
+    negated = members[0] == ('!', False)
+    index = int(negated)
+    pieces: list[str] = []
+    literals: set[str] = set()
+    while index < len(members):
+        start = end = ord(members[index][0])
+        if index + 2 < len(members) and members[index + 1] == ('-', False):
+            end = ord(members[index + 2][0])
+            index += 2
+        index += 1
+        # These characters have positional meaning in a glob class. Split any
+        # ranges around them, then place them in unambiguous literal positions.
+        for special in '!-]':
+            point = ord(special)
+            if start <= point <= end:
+                literals.add(special)
+                if start < point:
+                    pieces.append(chr(start) if start == point - 1 else f'{chr(start)}-{chr(point - 1)}')
+                start = point + 1
+        if start <= end:
+            pieces.append(chr(start) if start == end else f'{chr(start)}-{chr(end)}')
+    body = (']' if ']' in literals else '') + ''.join(pieces)
+    body += ('!' if '!' in literals else '') + ('-' if '-' in literals else '')
+    if not body:
+        return '[!z-a]' if negated else '[z-a]'
+    if body == '!' and not negated:
+        return '!'
+    if body == '!-' and not negated:
+        body = '-!'
+    return '[' + ('!' if negated else '') + body + ']'
+
+
+def _file_uri_glob(path: str) -> str:
+    """Decode URI glob syntax while retaining the origin of each class member."""
+    tokens: list[tuple[str, bool]] = []
+    for match in re.finditer(r'(?:%[0-9a-fA-F]{2})+|[^%]+', path):
+        value = match.group()
+        encoded = value.startswith('%')
+        tokens.extend((char, encoded) for char in unquote(value, errors='strict'))
+    result: list[str] = []
+    index = 0
+    while index < len(tokens):
+        char, encoded = tokens[index]
+        if char == '[' and not encoded:
+            end = index + 1
+            if end < len(tokens) and tokens[end] == ('!', False):
+                end += 1
+            if end < len(tokens) and tokens[end] == (']', False):
+                end += 1
+            while end < len(tokens) and tokens[end] != (']', False) and tokens[end][0] != '/':
+                end += 1
+            if end < len(tokens) and tokens[end] == (']', False):
+                members = tokens[index + 1 : end]
+                if any(escaped for _, escaped in members):
+                    result.append(_file_uri_glob_class(members))
+                else:
+                    result.append('[' + ''.join(member for member, _ in members) + ']')
+                index = end + 1
+                continue
+            # An unmatched raw '[' must stay literal even when escaping a later
+            # encoded character introduces a closing bracket into the pattern.
+            result.append(glob.escape(char))
+        else:
+            result.append(glob.escape(char) if encoded else char)
+        index += 1
+    return ''.join(result)
+
+
 def file_uri_path(value: str, *, glob_pattern: bool = False) -> str:
     """Decode a local POSIX file URI once, keeping encoded glob characters literal.
 
@@ -35,11 +105,7 @@ def file_uri_path(value: str, *, glob_pattern: bool = False) -> str:
     except (ValueError, UnicodeError) as error:
         raise BenchmarkError('resource_uri', message) from error
     if glob_pattern:
-        return re.sub(
-            r'(?:%[0-9a-fA-F]{2})+',
-            lambda match: glob.escape(unquote(match.group(), errors='strict')),
-            parsed.path,
-        )
+        return _file_uri_glob(parsed.path)
     return path
 
 

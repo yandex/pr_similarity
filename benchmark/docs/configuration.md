@@ -117,6 +117,11 @@ declared as `file:///opt/my%20plugins/plugin%23v1.js`. Python's
 are decoded once: `%2520` names a literal `%20`, not a space. Encoded glob
 characters name literal files, while an unescaped `*` keeps its glob meaning
 (including recursive `**` components), as in `file:///opt/my%20plugins/*.js`.
+Unescaped bracket classes and ranges also retain their glob meaning:
+`[a%2A].js` selects `a.js` or `*.js`, and `[a-c%2D].js` selects `a.js`,
+`b.js`, `c.js` or `-.js`. Inside a class, encoded `!`, `-` and `]` are
+literal members, not negation, range or closing-bracket syntax. Encoded
+brackets outside a class name literal brackets in the filename.
 Ordinary filesystem paths retain their existing glob syntax. Plugin paths are
 encoded again when supplied to OpenCode, so spaces,
 Unicode, `#` and `%` keep their meaning after relocation.

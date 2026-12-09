@@ -229,6 +229,93 @@ def test_file_uri_patterns_preserve_unescaped_globs(tmp_path: Path, pattern: str
         assert_installed_plugin(runtime, installed[index], f'resources/1-0-{index}/' + name, content)
 
 
+@pytest.mark.parametrize(
+    ('pattern', 'plain_pattern', 'expected', 'ignored'),
+    [
+        ('[a%2A].js', '[a*].js', ['*.js', 'a.js'], ['a].js', '*].js']),
+        ('[a%3F].js', '[a?].js', ['?.js', 'a.js'], ['?].js', 'a].js']),
+        ('[a%5B].js', '[a[].js', ['[.js', 'a.js'], ['[].js', 'a].js']),
+        ('[a%5D].js', '[]a].js', ['].js', 'a.js'], ['a].js', 'b.js']),
+        ('[a%2Dc].js', '[-ac].js', ['-.js', 'a.js', 'c.js'], ['b.js', 'd.js']),
+        ('[%21a].js', '[a!].js', ['!.js', 'a.js'], ['b.js', 'c.js']),
+        ('[!a%2A].js', '[!a*].js', ['b.js'], ['a.js', '*.js', 'b].js']),
+        ('[a-c%2A].js', '[a-c*].js', ['*.js', 'a.js', 'b.js', 'c.js'], ['d.js', 'a].js', '*].js']),
+        ('[a-%63].js', '[a-c].js', ['a.js', 'b.js', 'c.js'], ['-.js', 'd.js']),
+        ('[a%2A%3F].js', '[a*?].js', ['*.js', '?.js', 'a.js'], ['*?.js', 'a].js', '?].js']),
+        ('[]a%2A].js', '[]a*].js', ['*.js', '].js', 'a.js'], [']].js', 'a].js', '*].js']),
+        ('[a%2A.js', '[[]a[*].js', ['[a*.js'], ['[abc.js', 'a.js', '*.js']),
+        ('[%21%2D].js', '[-!].js', ['!.js', '-.js'], ['a.js', '[!].js']),
+        ('[%21].js', '!.js', ['!.js'], ['a.js', '[!].js']),
+        ('[!%21].js', '[!!].js', ['*.js', 'a.js'], ['!.js', 'a].js']),
+        (
+            '[0-%5D].js',
+            '[]0-\\].js',
+            ['0.js', '9.js', '@.js', 'A.js', 'Z.js', '[.js', '].js'],
+            ['-.js', '^.js', 'a.js'],
+        ),
+        ('[!z-%61].js', '[!z-a].js', ['*.js', 'a.js', 'z.js'], ['aa.js', 'a].js']),
+    ],
+    ids=[
+        'star',
+        'question-mark',
+        'opening-bracket',
+        'closing-bracket',
+        'literal-hyphen',
+        'literal-exclamation',
+        'negated-class',
+        'range-and-literal',
+        'encoded-range-endpoint',
+        'consecutive-escapes',
+        'leading-closing-bracket',
+        'unmatched-opening-bracket',
+        'exclamation-and-hyphen',
+        'only-exclamation',
+        'negated-exclamation',
+        'closing-bracket-range-endpoint',
+        'negated-empty-range',
+    ],
+)
+def test_file_uri_character_classes_freeze_exact_plugins(
+    tmp_path: Path, pattern: str, plain_pattern: str, expected: list[str], ignored: list[str]
+) -> None:
+    """URI literals retain their class membership without selecting similarly named files."""
+    directory = tmp_path / 'my plugins'
+    directory.mkdir()
+    contents = {name: ('// ' + name + '\nexport default {};\n').encode() for name in expected + ignored}
+    for name, content in contents.items():
+        (directory / name).write_bytes(content)
+    config = plugin_config(tmp_path, [directory.as_uri() + '/' + pattern])
+    run = tmp_path / 'run'
+    run.mkdir()
+    selected = freeze_agent_input(run, config)
+    portable = validate_agent_input(run, selected, config.identity())
+    relatives = [f'resources/1-0-{index}/{name}' for index, name in enumerate(expected)]
+    assert plugin_values(portable) == ['file://' + relative for relative in relatives]
+    assert [receipt.path for receipt in selected.resources] == [
+        *['agent/' + relative for relative in relatives],
+        'agent/task_instructions.txt',
+    ]
+    assert config.identity() == plugin_config(tmp_path, [glob.escape(str(directory)) + '/' + plain_pattern]).identity()
+    for name, relative in zip(expected, relatives, strict=True):
+        assert (run / 'agent' / relative).read_bytes() == contents[name]
+    runtime = tmp_path / 'runtime'
+    installed = install_agent_input(run, selected, config.identity(), runtime)
+    for name, relative, value in zip(expected, relatives, plugin_values(installed), strict=True):
+        assert_installed_plugin(runtime, value, relative, contents[name])
+    effective = save_effective(run, installed)
+    assert read_json(run / effective.path) == portable
+
+
+@pytest.mark.parametrize('pattern', ['[z-a].js', '[z-%61].js'])
+def test_file_uri_empty_character_class_does_not_match(tmp_path: Path, pattern: str) -> None:
+    """Decoding a range endpoint cannot turn an empty class into a matching pattern."""
+    for name in ['a.js', 'z.js', '-.js', '[z-a].js']:
+        (tmp_path / name).write_text('export default {};\n')
+    with pytest.raises(BenchmarkError) as caught:
+        plugin_config(tmp_path, [tmp_path.as_uri() + '/' + pattern])
+    assert caught.value.code == 'resource_missing'
+
+
 def test_localhost_file_uri_selects_the_local_file(tmp_path: Path) -> None:
     """The standard localhost authority is accepted without becoming a directory name."""
     plugin = tmp_path / 'my plugin.js'

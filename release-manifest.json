@@ -946,8 +946,8 @@
     },
     {
       "path": "benchmark/docs/configuration.md",
-      "size_bytes": 12791,
-      "sha256": "4913d5344c53b9ec20af856a4d368cfcee71d1525a91d5b285b0baabf72e0150",
+      "size_bytes": 13139,
+      "sha256": "baac2d9172faf0f0db8da5074645045857f9217ab191463d3474bbd7bd94ffea",
       "executable": false
     },
     {
@@ -1294,8 +1294,8 @@
     },
     {
       "path": "benchmark/src/local_resources.py",
-      "size_bytes": 4983,
-      "sha256": "84911d28f6b2a64e081ffa29a7841890e0f5b49a722d3c4a25083efac557de62",
+      "size_bytes": 7926,
+      "sha256": "ad89bb93f3c5587a32b01069e550da8a5cebbcc1b66c2e228851c2699fb9cc91",
       "executable": false
     },
     {
@@ -2176,8 +2176,8 @@
     },
     {
       "path": "benchmark/tests/test_plugin_file_uris.py",
-      "size_bytes": 14941,
-      "sha256": "068ac77bebaf792266705ec0660165f61f0f0c203faee99cb68b91e7127a9054",
+      "size_bytes": 19261,
+      "sha256": "87bcbbe09dbe92adf6322d47780cd89cbe1a35720e7e00c2f6204f23221f20f6",
       "executable": false
     },
     {
