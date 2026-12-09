@@ -122,6 +122,8 @@ Unescaped bracket classes and ranges also retain their glob meaning:
 `b.js`, `c.js` or `-.js`. Inside a class, encoded `!`, `-` and `]` are
 literal members, not negation, range or closing-bracket syntax. Encoded
 brackets outside a class name literal brackets in the filename.
+Percent-encoding ordinary class members, such as letters, does not change
+which files the pattern selects.
 Ordinary filesystem paths retain their existing glob syntax. Plugin paths are
 encoded again when supplied to OpenCode, so spaces,
 Unicode, `#` and `%` keep their meaning after relocation.

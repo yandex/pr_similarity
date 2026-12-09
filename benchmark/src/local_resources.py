@@ -64,7 +64,9 @@ def _file_uri_glob(path: str) -> str:
                 end += 1
             if end < len(tokens) and tokens[end] == (']', False):
                 members = tokens[index + 1 : end]
-                if any(escaped for _, escaped in members):
+                # Only encoded class syntax needs rebuilding. Leave ordinary
+                # members to fnmatch, including its handling of invalid ranges.
+                if any(escaped and member in '!-]' for member, escaped in members):
                     result.append(_file_uri_glob_class(members))
                 else:
                     result.append('[' + ''.join(member for member, _ in members) + ']')

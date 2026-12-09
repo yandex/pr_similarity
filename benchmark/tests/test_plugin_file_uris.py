@@ -254,6 +254,13 @@ def test_file_uri_patterns_preserve_unescaped_globs(tmp_path: Path, pattern: str
             ['-.js', '^.js', 'a.js'],
         ),
         ('[!z-%61].js', '[!z-a].js', ['*.js', 'a.js', 'z.js'], ['aa.js', 'a].js']),
+        # Native fnmatch removes the reversed range before interpreting the
+        # remaining leading '!'. Encoding ordinary members must preserve this.
+        ('[9-0!x].js', '[9-0!x].js', ['!.js', 'a.js'], ['x.js']),
+        ('[9-0!%78].js', '[9-0!x].js', ['!.js', 'a.js'], ['x.js']),
+        ('[%39-%30!x].js', '[9-0!x].js', ['!.js', 'a.js'], ['x.js']),
+        ('[9-0!%2A].js', '[9-0!*].js', ['!.js', 'a.js'], ['*.js']),
+        ('[9-0!%5B].js', '[9-0![].js', ['!.js', 'a.js'], ['[.js']),
     ],
     ids=[
         'star',
@@ -273,6 +280,11 @@ def test_file_uri_patterns_preserve_unescaped_globs(tmp_path: Path, pattern: str
         'negated-exclamation',
         'closing-bracket-range-endpoint',
         'negated-empty-range',
+        'native-empty-range-negation',
+        'encoded-letter-after-empty-range',
+        'encoded-reversed-range-endpoints',
+        'encoded-star-after-empty-range',
+        'encoded-opening-bracket-after-empty-range',
     ],
 )
 def test_file_uri_character_classes_freeze_exact_plugins(
@@ -300,6 +312,7 @@ def test_file_uri_character_classes_freeze_exact_plugins(
         assert (run / 'agent' / relative).read_bytes() == contents[name]
     runtime = tmp_path / 'runtime'
     installed = install_agent_input(run, selected, config.identity(), runtime)
+    assert [Path(unquote(urlsplit(value).path)).name for value in plugin_values(installed)] == expected
     for name, relative, value in zip(expected, relatives, plugin_values(installed), strict=True):
         assert_installed_plugin(runtime, value, relative, contents[name])
     effective = save_effective(run, installed)
