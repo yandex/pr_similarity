@@ -2176,8 +2176,8 @@
     },
     {
       "path": "benchmark/tests/test_plugin_file_uris.py",
-      "size_bytes": 23021,
-      "sha256": "8a8d2d3b040dac6c172a1af9b9bec4458c1d2037d338863d8098fbefbc3005ac",
+      "size_bytes": 23940,
+      "sha256": "51d6407d3345aac98946a14d2a143d95178260e2ef31310c1129c327d7573a01",
       "executable": false
     },
     {
