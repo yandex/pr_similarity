@@ -72,6 +72,8 @@ def assert_installed_plugin(runtime: Path, value: str, relative: str, content: b
         ('plugins', 'plugin%20.js'),
         ('plugins', 'plugin%2fother.js'),
         ('plugins', 'plugin[1]?.js'),
+        ('plugins', 'plugin*.js'),
+        ('plugins', 'plugin[.js'),
     ],
 )
 def test_local_plugin_roundtrip_preserves_literal_filename(
@@ -82,6 +84,8 @@ def test_local_plugin_roundtrip_preserves_literal_filename(
     plugin.parent.mkdir()
     content = b'export default async () => ({ tool: {} });\n'
     plugin.write_bytes(content)
+    # Decoding wildcard characters must not select this additional plugin.
+    (plugin.parent / 'plugin1x.js').write_bytes(b'export default { name: "not selected" };\n')
     # Plain paths remain glob patterns; as_uri() names this one literal file.
     plain = glob.escape(str(plugin))
     plain_identity = plugin_config(tmp_path, [plain]).identity()
@@ -261,6 +265,29 @@ def test_file_uri_patterns_preserve_unescaped_globs(tmp_path: Path, pattern: str
         ('[%39-%30!x].js', '[9-0!x].js', ['!.js', 'a.js'], ['x.js']),
         ('[9-0!%2A].js', '[9-0!*].js', ['!.js', 'a.js'], ['*.js']),
         ('[9-0!%5B].js', '[9-0![].js', ['!.js', 'a.js'], ['[.js']),
+        # Already-literal punctuation must retain native range cleanup and the
+        # resulting role of a neighboring '!'; cover both reviewer spellings.
+        ('[9-0!x-].js', '[9-0!x-].js', ['!.js', 'a.js'], ['-.js', 'x.js']),
+        ('[9-0!x%2D].js', '[9-0!x-].js', ['!.js', 'a.js'], ['-.js', 'x.js']),
+        ('[9-0!x!].js', '[9-0!x!].js', ['a.js'], ['!.js', 'x.js']),
+        ('[9-0!x%21].js', '[9-0!x!].js', ['a.js'], ['!.js', 'x.js']),
+        ('[]-0!x].js', '[]-0!x].js', ['!.js', '].js', 'a.js'], ['x.js']),
+        ('[%5D-0!x].js', '[]-0!x].js', ['!.js', '].js', 'a.js'], ['x.js']),
+        ('[9-0%21x].js', '[9-0!x].js', ['!.js', 'a.js'], ['x.js']),
+        ('[9-0%21].js', '[9-0!].js', ['!.js', '-.js', 'a.js', 'x.js'], ['.js', 'aa.js']),
+        # CPython's fnmatch cases distinguish edge hyphens, leading brackets,
+        # negation and reversed ranges from escaping outside a character class.
+        ('[%2Db].js', '[-b].js', ['-.js', 'b.js'], ['a.js']),
+        ('[b%2D].js', '[b-].js', ['-.js', 'b.js'], ['a.js']),
+        ('[!b%2D].js', '[!b-].js', ['!.js', 'a.js', 'x.js'], ['-.js', 'b.js']),
+        ('[!%5D].js', '[!]].js', ['!.js', 'a.js'], ['].js']),
+        ('[%5D].js', '[]].js', ['].js'], ['a.js', '[]].js']),
+        ('[d-b%5B-^].js', '[d-b[-^].js', ['[.js', '].js', '^.js'], ['a.js', 'b.js', 'd.js']),
+        ('[%21z-a].js', '!.js', ['!.js'], ['a.js', 'x.js', 'z.js']),
+        ('[9-0!%2Dx].js', '[!x-].js', ['!.js', 'a.js'], ['-.js', 'x.js']),
+        ('[%210x-a-b].js', '[-!0b].js', ['!.js', '-.js', '0.js', 'b.js'], ['1.js', 'a.js', 'x.js']),
+        ('[9-0!x%2Dy].js', '[!xy-].js', ['!.js', 'a.js'], ['-.js', 'x.js', 'y.js']),
+        ('[9-0%21x%2Dy].js', '[!xy-].js', ['!.js', 'a.js'], ['-.js', 'x.js', 'y.js']),
     ],
     ids=[
         'star',
@@ -285,6 +312,25 @@ def test_file_uri_patterns_preserve_unescaped_globs(tmp_path: Path, pattern: str
         'encoded-reversed-range-endpoints',
         'encoded-star-after-empty-range',
         'encoded-opening-bracket-after-empty-range',
+        'raw-trailing-hyphen-after-empty-range',
+        'encoded-trailing-hyphen-after-empty-range',
+        'raw-trailing-exclamation-after-empty-range',
+        'encoded-trailing-exclamation-after-empty-range',
+        'raw-leading-closing-bracket-range',
+        'encoded-leading-closing-bracket-range',
+        'encoded-exclamation-becomes-negation',
+        'encoded-exclamation-after-empty-range',
+        'leading-hyphen',
+        'trailing-hyphen',
+        'negated-trailing-hyphen',
+        'negated-closing-bracket',
+        'only-closing-bracket',
+        'opening-bracket-range-after-empty-range',
+        'literal-leading-exclamation-with-empty-range',
+        'literal-range-hyphen-after-empty-range',
+        'range-cleanup-retains-literal-hyphen',
+        'negation-before-encoded-range-hyphen',
+        'encoded-negation-before-encoded-range-hyphen',
     ],
 )
 def test_file_uri_character_classes_freeze_exact_plugins(
@@ -296,6 +342,7 @@ def test_file_uri_character_classes_freeze_exact_plugins(
     contents = {name: ('// ' + name + '\nexport default {};\n').encode() for name in expected + ignored}
     for name, content in contents.items():
         (directory / name).write_bytes(content)
+    assert sorted(glob.glob(plain_pattern, root_dir=directory)) == expected
     config = plugin_config(tmp_path, [directory.as_uri() + '/' + pattern])
     run = tmp_path / 'run'
     run.mkdir()

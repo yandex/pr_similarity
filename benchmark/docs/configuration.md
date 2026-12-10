@@ -119,11 +119,12 @@ characters name literal files, while an unescaped `*` keeps its glob meaning
 (including recursive `**` components), as in `file:///opt/my%20plugins/*.js`.
 Unescaped bracket classes and ranges also retain their glob meaning:
 `[a%2A].js` selects `a.js` or `*.js`, and `[a-c%2D].js` selects `a.js`,
-`b.js`, `c.js` or `-.js`. Inside a class, encoded `!`, `-` and `]` are
-literal members, not negation, range or closing-bracket syntax. Encoded
-brackets outside a class name literal brackets in the filename.
-Percent-encoding ordinary class members, such as letters, does not change
-which files the pattern selects.
+`b.js`, `c.js` or `-.js`. Encoding a character that is already literal in its
+class position preserves native glob behavior, including reversed-range
+handling. Encoding an active leading `!`, range-separator `-` or closing `]`
+instead makes it a literal member: `[%21a].js` selects `!.js` or `a.js`, and
+`[a%2Dc].js` selects `a.js`, `c.js` or `-.js`. Encoded brackets outside a class
+name literal brackets in the filename.
 Ordinary filesystem paths retain their existing glob syntax. Plugin paths are
 encoded again when supplied to OpenCode, so spaces,
 Unicode, `#` and `%` keep their meaning after relocation.

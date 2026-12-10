@@ -10,15 +10,64 @@ from benchmark.errors import BenchmarkError
 
 
 def _file_uri_glob_class(members: list[tuple[str, bool]]) -> str:
-    """Render decoded class members without promoting encoded punctuation to syntax."""
-    negated = members[0] == ('!', False)
-    index = int(negated)
+    """Preserve native class grammar, quoting syntax changed by percent decoding."""
+    original_negation = members[0] == ('!', False)
+
+    def range_separators(*, respect_escapes: bool) -> list[int]:
+        """Identify operators before fnmatch removes reversed ranges."""
+        negated = original_negation if respect_escapes else members[0][0] == '!'
+        index = 2 if negated else 1
+        separators: list[int] = []
+        while index + 1 < len(members):
+            char, encoded = members[index]
+            if char == '-' and not (respect_escapes and encoded):
+                separators.append(index)
+                index += 3
+            else:
+                index += 1
+        return separators
+
+    separators = range_separators(respect_escapes=True)
+    if (
+        members[0] != ('!', True)
+        and all(char != ']' or index == int(original_negation) for index, (char, _) in enumerate(members))
+        and separators == range_separators(respect_escapes=False)
+    ):
+        # Already-literal encoded members retain all native fnmatch behavior,
+        # including changes to neighboring characters after range cleanup.
+        return '[' + ''.join(char for char, _ in members) + ']'
+
+    # Only an originally leading encoded '!' is protected from negation.
+    # Other exclamation marks keep their native role after range cleanup.
+    tokens = [(char, index == 0 and encoded and char == '!') for index, (char, encoded) in enumerate(members)]
+    chunks: list[list[tuple[str, bool]]] = []
+    start = 0
+    for separator in separators:
+        chunks.append(tokens[start:separator])
+        start = separator + 1
+    chunks.append(tokens[start:])
+    # Follow fnmatch's right-to-left cleanup without reparsing literal hyphens
+    # inside chunks as new range operators when their neighbors disappear.
+    for index in range(len(chunks) - 1, 0, -1):
+        if chunks[index - 1][-1][0] > chunks[index][0][0]:
+            chunks[index - 1] = chunks[index - 1][:-1] + chunks[index][1:]
+            del chunks[index]
+    negated = bool(chunks[0]) and chunks[0][0] == ('!', False)
+    if negated:
+        chunks[0] = chunks[0][1:]
+    atoms: list[tuple[str, bool]] = []
+    for index, chunk in enumerate(chunks):
+        if index:
+            atoms.append(('-', True))
+        atoms.extend((char, False) for char, _ in chunk)
+
+    index = 0
     pieces: list[str] = []
     literals: set[str] = set()
-    while index < len(members):
-        start = end = ord(members[index][0])
-        if index + 2 < len(members) and members[index + 1] == ('-', False):
-            end = ord(members[index + 2][0])
+    while index < len(atoms):
+        start = end = ord(atoms[index][0])
+        if index + 2 < len(atoms) and atoms[index + 1] == ('-', True):
+            end = ord(atoms[index + 2][0])
             index += 2
         index += 1
         # These characters have positional meaning in a glob class. Split any
