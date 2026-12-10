@@ -14,6 +14,7 @@ from benchmark.presentation.visualize import visualize
 from benchmark.pricing.operations import reprice
 from benchmark.publication.archive import create_archive
 from benchmark.runtime import attempt as executor
+from host_requirements import require_viewer
 from test_archive import complete_run
 from test_cost_summary import tariffs
 from test_operation_workflows import stopped_run
@@ -40,6 +41,7 @@ def test_display_uses_final_attempt_and_exact_selected_price(tmp_path: Path, mon
 
 def test_partial_usage_and_selected_price_match_public_viewer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Both public readers independently reconstruct the same sealed partial measurements."""
+    viewer = require_viewer()
     original = executor._Attempt.telemetry
 
     def unfinished(self: executor._Attempt) -> None:
@@ -76,15 +78,14 @@ def test_partial_usage_and_selected_price_match_public_viewer(tmp_path: Path, mo
     assert expected['tokens']['total']['total_requests'] == 4
     assert expected['cost']['amount'] is None
     assert expected['cost']['known_subtotal'] == 0.0001518
-    actual = _public_viewer_projection(archive, tmp_path)
+    actual = _public_viewer_projection(viewer, archive, tmp_path)
     assert actual['run'] == actual['task'] == expected
     assert before == {path: path.read_bytes() for path in protected}
     assert archive.read_bytes() == payload
 
 
-def _public_viewer_projection(archive: Path, tmp_path: Path) -> dict:
+def _public_viewer_projection(viewer: Path, archive: Path, tmp_path: Path) -> dict:
     """Use the consumer's own interpreter and HTTP API, with no producer imports."""
-    viewer = Path(__file__).resolve().parents[2] / 'viewer'
     script = '''
 """Read request-level measurements through the independent viewer API."""
 

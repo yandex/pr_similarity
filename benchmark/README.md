@@ -138,6 +138,23 @@ make smoke
 These checks are offline; smoke also builds and installs a wheel outside the
 checkout. Similarity and resource identity intentionally ignore executable
 bits; chmod-only tasks are outside the metric scope.
+
+<details>
+<summary>Skipped integration tests and direct pytest runs</summary>
+
+To include the two benchmark/viewer conformance tests in `make test`, run
+`make -C ../viewer setup PYTHON=python3.12` from `benchmark/`. Those tests skip
+when the viewer environment is absent.
+
+The Python process-cleanup tests and the live-native SIGKILL cases require
+`/proc/<pid>/task/<tid>/children` to list a live child of the test process.
+They skip when the host cannot expose that information. Run pytest with
+`-rs` to see the skip reasons. Make exports `PYTHONHASHSEED=42`; set it before
+starting Python when running pytest or a crash driver directly, for example
+`PYTHONHASHSEED=42 .venv/bin/python -m pytest -rs tests/test_python_lifecycle.py`.
+
+</details>
+
 ## Advanced topics
 
 <details>

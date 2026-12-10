@@ -36,6 +36,7 @@ from benchmark.pricing.policy import load_policy
 from benchmark.pricing.summary import build_cost_summary
 from benchmark.runtime import attempt as executor
 from benchmark.runtime.commands import Command
+from host_requirements import require_viewer
 from test_operation_workflows import empty_run, stopped_run
 from test_pricing import policy
 
@@ -332,10 +333,10 @@ def test_snapshot_preserves_original_read_reference_error(tmp_path: Path, monkey
 
 def test_viewer_and_producer_cost_outputs_conform(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Independent runtimes compute identical costs from the same saved native facts."""
+    viewer = require_viewer()
     directory, _config, _dataset = stopped_run(tmp_path, monkeypatch, attempts=2)
     assert repricing.reprice(directory, tariffs(tmp_path)) == 0
     expected = build_cost_summary(RunStore.open(directory)).to_wire()
-    viewer = Path(__file__).resolve().parents[2] / 'viewer'
     script = '''
 """Compare viewer accounting with the producer using the same artifact inventory."""
 

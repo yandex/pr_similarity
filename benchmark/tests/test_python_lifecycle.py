@@ -26,6 +26,7 @@ from benchmark.persistence.run_store import RunStore
 from benchmark.persistence.storage import read_json, write_json
 from benchmark.runtime import coordinator
 from benchmark.runtime.lifecycle import Stop
+from host_requirements import require_proc_children
 from python_fixtures import python_receipt
 from test_artifact_workflow import _inputs, _process_identity
 from test_runner import config_and_basket, fake_attempt, provision_fixture
@@ -152,6 +153,7 @@ def test_python_preparation_stops_children_and_removes_home(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str, observation_delay: float
 ) -> None:
     """Interrupt an actual sandbox bootstrap child before any model-side operation."""
+    require_proc_children()
     inputs = _inputs(tmp_path)
     monkeypatch.setattr(coordinator, 'provision_opencode', lambda *_args, **_kwargs: inputs.runtime)
     monkeypatch.setattr(Invocation, 'dump_effective_config', _forbidden_model)

@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.3.8
+
+- Local agent resources now decode percent escapes in absolute `file:` URIs
+  exactly once. A URI can name a plugin such as `my%20plugins/plugin%23v1.js`,
+  and the installed plugin keeps its original filename. Existing frozen inputs
+  keep their original bytes.
+- URI glob patterns preserve literal encoded characters and support bracket
+  classes and ranges. If correcting a URI selects different resources from an
+  earlier run, start a new run.
+
+## 0.3.7
+
+- Benchmark tests that compare results with the viewer now skip when the viewer
+  environment is absent. Install it to run both conformance tests.
+- Process-cleanup and live-native SIGKILL tests now skip when Linux procfs
+  cannot list a known child process. The benchmark Development guide explains
+  these prerequisites and how to set `PYTHONHASHSEED` for direct pytest runs.
+
 ## 0.3.6
 
 Changes since 0.3.5:

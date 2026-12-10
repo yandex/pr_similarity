@@ -1,6 +1,6 @@
 {
   "manifest_version": 1,
-  "release_version": "0.3.6",
+  "release_version": "0.3.8",
   "files": [
     {
       "path": ".agents/skills/prsim-analyze-run/SKILL.md",
@@ -64,8 +64,8 @@
     },
     {
       "path": "CHANGELOG.md",
-      "size_bytes": 11832,
-      "sha256": "5312696fccf0d9b667fddc7879e4d319c27e2a292c2081339059e98a10c45e0a",
+      "size_bytes": 12681,
+      "sha256": "59396cf856ea9c72cc31cd846231343794f3f82da40f7b14b4f6cee300369db7",
       "executable": false
     },
     {
@@ -245,7 +245,7 @@
     {
       "path": "basket_collector/pyproject.toml",
       "size_bytes": 1417,
-      "sha256": "2c199dc08024b904dbfb4035220c9a575a23915d118d36abd75d916555d7318d",
+      "sha256": "bd03c1fb0d28385925c7917accdbb6165ee9a994e0d21ba8ed250519ec9ca558",
       "executable": false
     },
     {
@@ -257,7 +257,7 @@
     {
       "path": "basket_collector/src/__init__.py",
       "size_bytes": 102,
-      "sha256": "c851111501774c94336b6562d5cb08f4758d7b48d7becf8a8fbb41fec853a3f2",
+      "sha256": "2d38c9fb2e6424b1e7fdbe8094fa202f1fc9f9ca52b3efc43fa6ccbad9656b29",
       "executable": false
     },
     {
@@ -934,8 +934,8 @@
     },
     {
       "path": "benchmark/README.md",
-      "size_bytes": 11687,
-      "sha256": "af1ab8b4d1ef6bf198833effd6333bd7a4965fb3fe017dd3d8a8a38f6a318533",
+      "size_bytes": 12435,
+      "sha256": "8946794ccd6c7ca2c39ca1055f6a1c498462e94f78d8239c5bcff650478174c7",
       "executable": false
     },
     {
@@ -1151,7 +1151,7 @@
     {
       "path": "benchmark/pyproject.toml",
       "size_bytes": 1882,
-      "sha256": "348c9bd69cbf647fffbfe33467affb2cc460bfb50de36e4cdc6045d1a3c472b9",
+      "sha256": "d83832f704f2972ab703b947525b972736d338f91ba7741443969456106a2172",
       "executable": false
     },
     {
@@ -1169,7 +1169,7 @@
     {
       "path": "benchmark/src/__init__.py",
       "size_bytes": 88,
-      "sha256": "e2bf256209b3142fc28b7d0c40b6463252373de1b5427ef4f72db7d0278ab03c",
+      "sha256": "33dc81c25a086d5c296e22a1dc4893792953eff2410132f56234954013ec280c",
       "executable": false
     },
     {
@@ -1965,6 +1965,12 @@
       "executable": false
     },
     {
+      "path": "benchmark/tests/host_requirements.py",
+      "size_bytes": 1265,
+      "sha256": "0380ce73149b1e85f556606154fee64ac2bd0bdf021d0031f5b83ee68672fe6f",
+      "executable": false
+    },
+    {
       "path": "benchmark/tests/python_fixtures.py",
       "size_bytes": 1998,
       "sha256": "ba7398c8ea3dff2091dc1aa9f4cad0b76af0930ea767d489580351fd874a9440",
@@ -1984,8 +1990,8 @@
     },
     {
       "path": "benchmark/tests/test_artifact_workflow.py",
-      "size_bytes": 27712,
-      "sha256": "e0e4ad53852dcfb66079f715d74b8c90bd83be225e0ab57f1e359e54d8ff53cb",
+      "size_bytes": 27825,
+      "sha256": "7fd0870e348ce51820e3fcf49ea3bee13aeab9b818b652fe3bbf9b9ab173242e",
       "executable": false
     },
     {
@@ -2056,8 +2062,8 @@
     },
     {
       "path": "benchmark/tests/test_cost_summary.py",
-      "size_bytes": 23387,
-      "sha256": "fb6aa5302f99bc016686d3535f9337c23019d9bca16898a271eff28c7ca07ab8",
+      "size_bytes": 23402,
+      "sha256": "cb03f9e64fe2deedf10849ae8a44aeeaf5b7afa91d1244803c0ccb407f781b97",
       "executable": false
     },
     {
@@ -2218,8 +2224,8 @@
     },
     {
       "path": "benchmark/tests/test_python_lifecycle.py",
-      "size_bytes": 12237,
-      "sha256": "99a7abd6aee0614e6c8487fff11a44a86818669d11d0555eaaaa976919e12210",
+      "size_bytes": 12317,
+      "sha256": "923602c3f9b5af9c8d425c57a259b491d850206e29e42d6735ad978bb3c0a087",
       "executable": false
     },
     {
@@ -2290,8 +2296,8 @@
     },
     {
       "path": "benchmark/tests/test_task_measurements.py",
-      "size_bytes": 5845,
-      "sha256": "ee5c5f7acda2cf87a357fd4d5196d4b91ab99bc5b69fc435c9874f9231fcdc64",
+      "size_bytes": 5882,
+      "sha256": "432b21413a8dc8fb47ae3abb0bbe8772437b90ad88da0a2b5d452c965037b0f7",
       "executable": false
     },
     {
@@ -2453,7 +2459,7 @@
     {
       "path": "viewer/pyproject.toml",
       "size_bytes": 1081,
-      "sha256": "1b4426b17529097eb90a3b86fa2579f45a6abe19756b48b89b1d4b66d2aa3664",
+      "sha256": "1ab6cb1c7a825c59066d5d532007e67b0a942d36e24a6348d676b0e123645610",
       "executable": false
     },
     {
@@ -2471,7 +2477,7 @@
     {
       "path": "viewer/src/__init__.py",
       "size_bytes": 90,
-      "sha256": "7eed1b636ec1cd08d25d5734f05bc91d65d0f600a5994d77ec4a11ff442b9cd6",
+      "sha256": "d267f95bb4d518d43547a9f059dff9d8263b2ffb82f6cdf74fbd5f3cd4375e70",
       "executable": false
     },
     {
