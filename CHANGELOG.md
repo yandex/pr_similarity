@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.8
+
+- Local agent resources now decode percent escapes in absolute `file:` URIs
+  exactly once. A URI can name a plugin such as `my%20plugins/plugin%23v1.js`,
+  and the installed plugin keeps its original filename. Existing frozen inputs
+  keep their original bytes.
+- URI glob patterns preserve literal encoded characters and support bracket
+  classes and ranges. If correcting a URI selects different resources from an
+  earlier run, start a new run.
+
 ## 0.3.7
 
 - Benchmark tests that compare results with the viewer now skip when the viewer

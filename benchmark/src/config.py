@@ -7,13 +7,12 @@ import re
 from dataclasses import dataclass
 from importlib.resources import files
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import yaml
 from benchmark.errors import BenchmarkError
 from benchmark.execution.python_runtime import PYTHON_CONTROLS
 from benchmark.json_types import JsonObject, JsonValue
-from benchmark.local_resources import expand_local_resources, read_local_resource
+from benchmark.local_resources import expand_local_resources, local_resource_pattern, read_local_resource
 from benchmark.models.config import Configuration
 from benchmark.models.evidence import (
     ConfigIdentity,
@@ -215,14 +214,10 @@ def _native_resources(native: JsonObject, directory: Path) -> tuple[JsonObject, 
             if not isinstance(value, str):
                 normalized.append(value)
                 continue
-            parsed = urlsplit(value)
-            if parsed.scheme in ('http', 'https') or value.startswith('{env:'):
+            raw_path = local_resource_pattern(value, plugin=plugin)
+            if raw_path is None:
                 normalized.append(value)
                 continue
-            if plugin and not (parsed.scheme == 'file' or value.startswith(('.', '/', '~'))):
-                normalized.append(value)  # A package version remains a native dependency input.
-                continue
-            raw_path = parsed.path if parsed.scheme == 'file' else value
             matches = expand_local_resources(raw_path, directory)
             if not matches:
                 raise BenchmarkError('resource_missing', 'An explicitly configured local resource is missing.')

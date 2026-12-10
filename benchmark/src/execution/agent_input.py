@@ -6,12 +6,17 @@ import re
 import shutil
 from importlib.resources import files
 from pathlib import Path, PurePosixPath
-from urllib.parse import urlsplit
 
 from benchmark.config import RunConfig, _identity_native, _native_secrets
 from benchmark.errors import BenchmarkError
 from benchmark.json_types import JsonObject, JsonValue
-from benchmark.local_resources import expand_local_resources, read_local_resource, require_regular_file
+from benchmark.local_resources import (
+    expand_local_resources,
+    file_uri_path,
+    local_resource_pattern,
+    read_local_resource,
+    require_regular_file,
+)
 from benchmark.models.evidence import BenchmarkSettings, ConfigIdentity, ResourceFile
 from benchmark.models.report import ReportAgentInput
 from benchmark.persistence.artifact_refs import (
@@ -51,14 +56,10 @@ def _native_resources(config: RunConfig, directory: Path) -> JsonObject:
             if not isinstance(value, str):
                 rewritten.append(value)
                 continue
-            parsed = urlsplit(value)
-            if parsed.scheme in ('http', 'https') or value.startswith('{env:'):
+            raw_path = local_resource_pattern(value, plugin=plugin)
+            if raw_path is None:
                 rewritten.append(value)
                 continue
-            if plugin and not (parsed.scheme == 'file' or value.startswith(('.', '/', '~'))):
-                rewritten.append(value)
-                continue
-            raw_path = parsed.path if parsed.scheme == 'file' else value
             matches = expand_local_resources(raw_path, config.directory)
             if not matches:
                 raise BenchmarkError('resource_missing', 'A declared local OpenCode resource disappeared.', exit_code=1)
@@ -89,7 +90,7 @@ def _native_resources(config: RunConfig, directory: Path) -> JsonObject:
                     shutil.copyfile(source, target)
                     copied.append(ResourceFile(path='', sha256=bytes_sha256(target.read_bytes())))
                 destination = '/benchmark-runtime/' + relative
-                rewritten.append('file://' + destination if plugin else destination)
+                rewritten.append(Path(destination).as_uri() if plugin else destination)
             if copied != expected.get((key, index)):
                 raise BenchmarkError(
                     'resource_changed', 'A declared resource changed after config validation.', exit_code=1
@@ -109,7 +110,7 @@ def _groups(native: JsonObject) -> list[tuple[JsonObject, str, bool]]:
 
 
 def portable_native(native: JsonObject) -> JsonObject:
-    """Rewrite only launcher-managed native resource references."""
+    """Keep frozen references literal while decoding launcher-managed runtime URIs."""
     result = copy.deepcopy(native)
     for mapping, key, plugin in _groups(result):
         values = mapping.get(key) if isinstance(mapping, dict) else None
@@ -120,7 +121,10 @@ def portable_native(native: JsonObject) -> JsonObject:
                 continue
             prefix = 'file:///benchmark-runtime/' if plugin else '/benchmark-runtime/'
             if value.startswith(prefix + 'resources/'):
-                values[index] = ('file://' if plugin else '') + value.removeprefix(prefix)
+                path = file_uri_path(value) if plugin else value
+                if plugin and any(part in ('.', '..') for part in path.split('/')):
+                    raise BenchmarkError('invalid_agent_input', 'Launcher resource URIs must not traverse directories.')
+                values[index] = ('file://' if plugin else '') + path.removeprefix('/benchmark-runtime/')
     return result
 
 
@@ -281,7 +285,8 @@ def install_agent_input(
         for index, value in enumerate(values):
             raw = value.removeprefix('file://') if plugin and isinstance(value, str) else value
             if isinstance(raw, str) and raw.startswith('resources/'):
-                values[index] = ('file://' if plugin else '') + '/benchmark-runtime/' + raw
+                destination = '/benchmark-runtime/' + raw
+                values[index] = Path(destination).as_uri() if plugin else destination
     write_json(runtime / 'config.json', native, preserve_order=True)
     return native
 

@@ -110,6 +110,36 @@ Markdown files directly in `rules/` and in nested directories. Matches are sorte
 and duplicate matched paths within one pattern are removed. Separate configuration
 entries keep their order.
 
+Local resources also accept absolute `file:` URIs, with no host or with
+`localhost`. For example, a plugin at `/opt/my plugins/plugin#v1.js` can be
+declared as `file:///opt/my%20plugins/plugin%23v1.js`. Python's
+`Path('/opt/my plugins/plugin#v1.js').as_uri()` produces this form. Percent escapes
+are decoded once: `%2520` names a literal `%20`, not a space. Encoded glob
+characters name literal files, while an unescaped `*` keeps its glob meaning
+(including recursive `**` components), as in `file:///opt/my%20plugins/*.js`.
+Unescaped bracket classes and ranges also retain their glob meaning:
+`[a%2A].js` selects `a.js` or `*.js`, and `[a-c%2D].js` selects `a.js`,
+`b.js`, `c.js` or `-.js`. Encoding a character that is already literal in its
+class position preserves native glob behavior, including reversed-range
+handling. Encoding an active leading `!`, range-separator `-` or closing `]`
+instead makes it a literal member: `[%21a].js` selects `!.js` or `a.js`, and
+`[a%2Dc].js` selects `a.js`, `c.js` or `-.js`. Encoded brackets outside a class
+name literal brackets in the filename.
+Ordinary filesystem paths retain their existing glob syntax. Plugin paths are
+encoded again when supplied to OpenCode, so spaces,
+Unicode, `#` and `%` keep their meaning after relocation.
+
+File URIs with remote hosts, queries, fragments, invalid escapes, invalid UTF-8,
+NUL bytes or encoded `/` separators are rejected with `resource_uri`. Encode
+literal `?`, `#` and `%` in filenames as `%3F`, `%23` and `%25`. HTTP(S) URLs,
+package plugins and environment references keep their native behavior.
+
+Existing frozen inputs keep their original bytes. An older configuration may
+have treated a URI's percent escapes as literal filename characters; correcting
+that URI can select a different resource and change the resume identity. Use the
+ordinary filesystem path or a correctly encoded URI for the intended file, and
+start a new run if the selected resources change.
+
 Expansion rejects matching symbolic links and directory symlinks it would
 traverse, including links in a pattern's directory prefix. Non-matching file
 symlinks are ignored like other non-matching files. This check runs both when
