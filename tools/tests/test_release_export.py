@@ -116,6 +116,20 @@ class ReleaseExportTest(unittest.TestCase):
         self.assertNotIn('benchmark/LICENSE', paths)
         self.assertFalse((first / '.env').exists())
 
+    def test_build_parent_does_not_change_release_inventory(self) -> None:
+        """Keep the inventory stable when source and export live under build/."""
+        self.write('benchmark/src/build/generated.py', 'transient\n')
+        first = self.root / 'first'
+        expected = prepare_release(self.source, first)
+        self.assertFalse((first / 'benchmark/src/build/generated.py').exists())
+
+        build = self.root / 'build'
+        build.mkdir()
+        nested_source = self.source.rename(build / 'source')
+        second = build / 'second'
+        self.assertEqual(prepare_release(nested_source, second), expected)
+        self.assertEqual(check_release(second), expected)
+
     def test_skill_references_are_allowlisted_and_links_are_rejected(self) -> None:
         """Ship the referenced public guidance without exporting adjacent private audit notes."""
         private = self.write('.agents/skills/prsim-cheating-audit/private-audit.md', 'private finding')

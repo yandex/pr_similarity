@@ -107,9 +107,10 @@ def source_inventory(root: Path) -> list[str]:
             if not directory.exists():
                 continue
             for path in sorted(directory.rglob('*')):
-                relative = path.relative_to(root).as_posix()
-                if any(part in TRANSIENT_DIRS or part.endswith('.egg-info') for part in path.parts):
+                relative_path = path.relative_to(root)
+                if any(part in TRANSIENT_DIRS or part.endswith('.egg-info') for part in relative_path.parts):
                     continue
+                relative = relative_path.as_posix()
                 if path.is_symlink():
                     raise ValueError('Release source contains a symlink: ' + relative)
                 if path.is_dir():
