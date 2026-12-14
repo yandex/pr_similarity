@@ -3,8 +3,10 @@
 import argparse
 import hashlib
 import json
+import os
 import stat
 import tomllib
+from collections.abc import Iterator
 from importlib import import_module
 from pathlib import Path
 from typing import TypedDict
@@ -38,7 +40,7 @@ MODULE_FILES = (
     'requirements-build.lock',
 )
 SOURCE_DIRS = ('src', 'tests', 'examples', 'prompts', 'ops', 'docs')
-TRANSIENT_DIRS = frozenset({'.venv', '__pycache__', '.pytest_cache', '.ruff_cache', 'build', 'dist', '*.egg-info'})
+TRANSIENT_DIRS = frozenset({'.venv', '__pycache__', '.pytest_cache', '.ruff_cache', 'build', 'dist'})
 PRIVATE_NAMES = frozenset({'.env', 'auth.json', 'output', 'runtime', 'cache', 'cache.lock', 'runs', 'artifacts'})
 MANIFEST = 'release-manifest.json'
 
@@ -52,6 +54,11 @@ class FileRecord(TypedDict):
     executable: bool
 
 
+def _transient(name: str) -> bool:
+    """Recognize generated entries by their name within the source tree."""
+    return name in TRANSIENT_DIRS or name.endswith('.egg-info')
+
+
 def private_path(path: str) -> bool:
     """Identify operator state, while preserving the public .env.example template."""
     parts = Path(path).parts
@@ -60,8 +67,7 @@ def private_path(path: str) -> bool:
         if (
             (part in PRIVATE_NAMES and not source_package)
             or part.startswith('config.local.')
-            or part in TRANSIENT_DIRS
-            or part.endswith('.egg-info')
+            or _transient(part)
         ):
             return True
     return False
@@ -80,6 +86,20 @@ def regular_file(root: Path, relative: str) -> Path:
     if not stat.S_ISREG(target.stat().st_mode):
         raise ValueError('Release file is not regular: ' + relative)
     return target
+
+
+def _source_files(directory: Path) -> Iterator[Path]:
+    """Prune generated trees before descent and propagate errors listing public sources."""
+    pending = [directory]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                if _transient(entry.name):
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    pending.append(Path(entry.path))
+                else:
+                    yield Path(entry.path)
 
 
 def source_inventory(root: Path) -> list[str]:
@@ -106,15 +126,10 @@ def source_inventory(root: Path) -> list[str]:
                 raise ValueError('Release source directory is a symlink.')
             if not directory.exists():
                 continue
-            for path in sorted(directory.rglob('*')):
-                relative_path = path.relative_to(root)
-                if any(part in TRANSIENT_DIRS or part.endswith('.egg-info') for part in relative_path.parts):
-                    continue
-                relative = relative_path.as_posix()
+            for path in _source_files(directory):
+                relative = path.relative_to(root).as_posix()
                 if path.is_symlink():
                     raise ValueError('Release source contains a symlink: ' + relative)
-                if path.is_dir():
-                    continue
                 if private_path(relative):
                     raise ValueError('Private file inside a release source subtree: ' + relative)
                 selected.append(relative)

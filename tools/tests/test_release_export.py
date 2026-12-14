@@ -14,6 +14,7 @@ from tools.check_release import (
     SKILL_RESOURCES,
     SKILLS,
     check_release,
+    source_inventory,
 )
 from tools.prepare_release import prepare_release
 from tools.sync_run_page import ASSETS, sync
@@ -129,6 +130,36 @@ class ReleaseExportTest(unittest.TestCase):
         second = build / 'second'
         self.assertEqual(prepare_release(nested_source, second), expected)
         self.assertEqual(check_release(second), expected)
+
+    def test_inventory_skips_transient_subtrees_before_scanning(self) -> None:
+        """Keep generated trees out of both the directory walk and the manifest."""
+        expected = source_inventory(self.source)
+        package = 'benchmark/src/package'
+        ignored = ('build', 'dist', '__pycache__', '.venv', 'package.egg-info')
+        for name in ignored:
+            self.write(f'{package}/{name}/nested/generated.py', 'generated\n')
+        with patch('os.scandir', wraps=os.scandir) as scan:
+            self.assertEqual(source_inventory(self.source), expected)
+        scanned = {Path(call.args[0]) for call in scan.call_args_list}
+        self.assertIn(self.source / package, scanned)
+        for name in ignored:
+            self.assertNotIn(self.source / package / name, scanned)
+
+    def test_unreadable_source_directory_stops_export(self) -> None:
+        """A scan error must not silently remove public files from a release."""
+        docs = self.source / 'benchmark/docs'
+        original = os.scandir
+
+        def scan(path: Path):
+            if Path(path) == docs:
+                raise PermissionError('cannot list documentation')
+            return original(path)
+
+        destination = self.root / 'incomplete'
+        with patch('os.scandir', side_effect=scan):
+            with self.assertRaisesRegex(PermissionError, 'cannot list documentation'):
+                prepare_release(self.source, destination)
+        self.assertFalse(destination.exists())
 
     def test_skill_references_are_allowlisted_and_links_are_rejected(self) -> None:
         """Ship the referenced public guidance without exporting adjacent private audit notes."""
