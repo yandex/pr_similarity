@@ -46,13 +46,15 @@
         <option value="created_at">Date</option><option value="selected_tasks">Selected tasks</option><option value="time">Median time</option><option value="cost">Cost</option>
         <option value="total_tokens">Total Tokens</option>
         <option value="eta">Token efficiency (η)</option>
-      </select></label><label>Order<select id="direction"><option value="desc">Descending</option><option value="asc">Ascending</option></select></label><button id="search-toggle" aria-expanded="false" aria-controls="search-fields">Search</button><span id="counts"></span></div>
+      </select></label><label>Order<select id="direction"><option value="desc">Descending</option><option value="asc">Ascending</option></select></label><button id="search-toggle" aria-expanded="false" aria-controls="search-fields">Search</button>
+        <button id="copy-link" aria-live="polite" title="Copy leaderboard link including filters and search text">Copy link</button><span id="counts"></span></div>
         <div id="search-fields" class="search-fields" hidden>
           <label>Search<input id="search" type="search" placeholder="Name, user, tags or run ID"></label>
           <label>From (local time)<input id="date-from" type="datetime-local"></label>
           <label>Until (exclusive, local time)<input id="date-to" type="datetime-local"></label>
         </div>
 
+      <p id="filter-warning" role="status" hidden>Some filters are no longer available and were removed. Check the selection before comparing runs.</p>
       <p class="hint">Task statuses change aggregates. Tasks and files remain available in each run.</p>
     </section>
     <p id="error" role="alert" hidden></p>

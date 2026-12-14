@@ -6,7 +6,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
 import pytest
@@ -205,6 +205,98 @@ def test_catalogue_filters_pinned_expansion_and_task_statuses(
     )
     assert float(agent_c_row.locator('td').nth(6).inner_text()) == 0.2
     page.screenshot(path='/tmp/prsim-viewer-catalogue.png', full_page=True)
+
+
+def test_leaderboard_link_restores_filters_and_metrics_in_another_tab(browser_page: BrowserPage) -> None:
+    """A shared comparison overrides tab preferences and keeps distinct efforts and basket identity."""
+    page, origin, _, _ = browser_page
+    page.context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=origin)
+    page.context.new_cdp_session(page).send('Emulation.setTimezoneOverride', {'timezoneId': 'UTC'})
+    page.goto(origin + '/?unrelated=private')
+    expect(page.locator('tr.run-row')).to_have_count(3)
+    history_length = page.evaluate('history.length')
+    page.get_by_role('button', name='Choose Model').click()
+    for model in ['openai/Alpha [high]', 'openai/Alpha [low]']:
+        page.get_by_role('checkbox', name=model, exact=True).check()
+    page.keyboard.press('Escape')
+    page.get_by_role('button', name='Choose Baskets').click()
+    page.get_by_role('checkbox', name='Basket A [').check()
+    page.keyboard.press('Escape')
+    basket = page.locator('#filter-basket').input_value()
+    page.locator('#statuses input[value=fail]').check()
+    page.locator('#pr').select_option('FCpr')
+    page.locator('#file').select_option('Mf')
+    page.locator('#sort').select_option('eta')
+    page.locator('#direction').select_option('asc')
+    page.locator('#search-toggle').click()
+    page.locator('#search').fill('Agent')
+    page.locator('#date-from').fill('2020-11-01T06:30')
+    expect(page.locator('tr.run-row')).to_have_count(2)
+    address = page.url
+    assert page.evaluate('history.length') == history_length
+    query = parse_qs(urlsplit(address).query)
+    assert query.pop('unrelated') == ['private']
+    assert query['basket'] == [basket]
+    page.get_by_role('button', name='Copy link', exact=True).click()
+    expect(page.locator('#copy-link')).to_have_text('Copied')
+    link = page.evaluate('navigator.clipboard.readText()')
+    assert link.startswith(origin + '/?') and parse_qs(urlsplit(link).query) == query
+
+    other = page.context.new_page()
+    # 06:30 UTC is the second occurrence of 01:30 in New York on this date.
+    page.context.new_cdp_session(other).send('Emulation.setTimezoneOverride', {'timezoneId': 'America/New_York'})
+    other.add_init_script("""if (location.pathname === '/') {
+        sessionStorage.setItem('prsim-selection', JSON.stringify({pr: 'Mpr', file: 'LCf', statuses: ['OK']}));
+    }""")
+    with other.expect_request('**/baskets/*/runs?*') as runs:
+        other.goto(address)
+    params = parse_qs(urlsplit(runs.value.url).query)
+    assert params['sort'] == ['eta'] and params['direction'] == ['asc']
+    assert params['basket'] == [basket]
+    assert params['model'] == ['openai/Alpha [high]', 'openai/Alpha [low]']
+    assert params['from'] == ['2020-11-01T06:30:00.000Z']
+    expect(other.locator('tr.run-row')).to_have_count(2)
+    expect(other.locator('#filter-warning')).to_be_hidden()
+    expect(other.locator('#filter-model')).to_have_values(['openai/Alpha [high]', 'openai/Alpha [low]'])
+    expect(other.locator('#filter-basket')).to_have_values([basket])
+    expect(other.locator('#sort')).to_have_value('eta')
+    expect(other.locator('#direction')).to_have_value('asc')
+    expect(other.locator('#search')).to_be_visible()
+    expect(other.locator('#search')).to_have_value('Agent')
+    expect(other.locator('#date-from')).to_have_value('2020-11-01T01:30')
+    row = other.locator('tr.run-row').filter(has_text='Agent C')
+    expect(row.locator('td[data-label="Score"]')).to_have_text('0.200')
+    row.get_by_role('link', name='Agent C', exact=True).click()
+    expect(other.locator('.task')).to_have_count(1)
+    expect(other.locator('#pr')).to_have_value('FCpr')
+    expect(other.locator('#file')).to_have_value('Mf')
+    expect(other.locator('#statuses input[value=fail]')).to_be_checked()
+    expect(other.locator('#copy-link')).to_be_hidden()
+
+
+def test_leaderboard_link_empty_statuses_and_reset(browser_page: BrowserPage) -> None:
+    """Empty statuses are intentional. Stale choices and invalid sort keys cannot break the catalogue."""
+    page, origin, _, _ = browser_page
+    page.goto(origin + '/?statuses=&pinned=1&sort=unknown&from=invalid')
+    expect(page.locator('#counts')).to_have_text('0 shown / 3 runs')
+    expect(page.locator('#statuses input:checked')).to_have_count(0)
+    expect(page.locator('#pinned-only')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#sort')).to_have_value('score')
+    expect(page.locator('#date-from')).to_have_value('')
+    page.locator('#reset').click()
+    expect(page.locator('tr.run-row')).to_have_count(3)
+    assert page.url == origin + '/'
+    page.reload()
+    expect(page.locator('tr.run-row')).to_have_count(3)
+    expect(page.locator('#statuses input:checked')).to_have_count(3)
+
+    page.goto(origin + '/?basket=gone')
+    expect(page.locator('tr.run-row')).to_have_count(3)
+    expect(page.locator('#filter-basket')).to_have_values([])
+    expect(page.locator('#filter-warning')).to_be_visible()
+    assert 'basket=' not in page.url
+    page.locator('#reset').click()
+    expect(page.locator('#filter-warning')).to_be_hidden()
 
 
 def test_run_expands_without_url_change_and_escapes_html(
