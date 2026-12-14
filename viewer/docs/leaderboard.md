@@ -14,6 +14,19 @@ explicit messages. Expanded tasks show raw line-change and changed-file counts
 for Human PR and Agent Solution; Partial counts omit files over display limits.
 These counts are separate from normalized scoring weights.
 
+The address bar updates as you filter and sort the leaderboard. Copy the
+address or choose **Copy link** to share the selected baskets, users, models,
+setup tags, pinned-only filter, search text, dates, task statuses, aggregations
+and sort order. Check the search text before sharing. **Copy link** omits
+unrelated URL parameters and includes the scoring settings even at their
+defaults. Dates use UTC in the link and local time in the controls. **Reset**
+clears the filters from the address. The bare home URL uses the receiving
+tab's saved scoring settings.
+
+The link opens the live catalogue, so newly published runs can appear. Baskets
+use their full hashes. If a filter is no longer available, the viewer removes
+it and displays a warning.
+
 The config button shows one safe native `opencode.json`, including the model,
 reasoning options, skills and instructions. Resource paths are relative to the
 agent directory in the downloaded archive. Copy and Download save the displayed

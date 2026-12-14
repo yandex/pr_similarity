@@ -13,10 +13,13 @@ const scoreClass = value => value === null || value === undefined ? 'score-unkno
 const taskClass = row => row.status_counts.fail ? 'health-fail' : row.status_counts['no-op'] || row.status_counts.timeout ? 'health-warn' : 'health-ok';
 const statusSummary = row => Object.entries(row.status_counts).map(([s,c]) => statusLabels[s] + ': ' + c).join(' · ');
 const groups = ['user', 'model', 'setup', 'basket'];
+const dateFilters = [['date-from', 'from'], ['date-to', 'to']];
+const catalogueSelects = ['pr', 'file', 'sort', 'direction'];
 const runId = window.prsimLocal?.runId ?? new URLSearchParams(location.search).get('run_id');
 const detail = Boolean(window.prsimLocal) || location.pathname === '/run';
 const usersPage = location.pathname === '/admin/users';
 const settingsPage = location.pathname === '/settings';
+const cataloguePage = !detail && !usersPage && !settingsPage;
 const basketExpanded = new Map();
 const offsets = new Map();
 const expandedTags = new Set();
@@ -98,12 +101,63 @@ function filters() {
   for (const group of groups) for (const option of $('filter-' + group).selectedOptions) query.append(group, option.value);
   if ($('search').value) query.set('q', $('search').value);
   if (pinnedOnly) query.set('pinned', '1');
-  for (const [id, key] of [['date-from', 'from'], ['date-to', 'to']]) {
-    if ($(id).value) query.set(key, new Date($(id).value).toISOString());
+  for (const [id, key] of dateFilters) {
+    const input = $(id);
+    if (input.value) query.set(key, input.dataset.utc || new Date(input.value).toISOString());
   }
   query.set('sort', $('sort').value);
   query.set('direction', $('direction').value);
   return query;
+}
+const defaultCatalogueQuery = cataloguePage ? filters().toString() : '';
+function syncCatalogueUrl(query) {
+  const url = new URL(location.href);
+  for (const key of [...groups, ...catalogueSelects, 'statuses', 'q', 'pinned', 'from', 'to']) url.searchParams.delete(key);
+  if (query.toString() !== defaultCatalogueQuery) {
+    for (const [key, value] of query) url.searchParams.append(key, value);
+  }
+  if (url.href !== location.href) history.replaceState(history.state, '', url);
+}
+function restoreCatalogue(query) {
+  for (const id of catalogueSelects) {
+    const value = query.get(id);
+    if ([...$(id).options].some(option => option.value === value)) $(id).value = value;
+  }
+  if (query.has('statuses')) {
+    const statuses = query.get('statuses').split(',').filter(Boolean);
+    if (statuses.every(status => Object.hasOwn(statusLabels, status))) {
+      for (const input of document.querySelectorAll('#statuses input')) input.checked = statuses.includes(input.value);
+    }
+  }
+  // Seed the first request. populateFilters replaces these with the server's visible options.
+  for (const group of groups) {
+    for (const value of query.getAll(group)) $('filter-' + group).add(new Option(value, value, false, true));
+  }
+  pinnedOnly = query.get('pinned') === '1';
+  $('pinned-only').setAttribute('aria-pressed', String(pinnedOnly));
+  $('search').value = query.get('q') || '';
+  for (const [id, key] of dateFilters) {
+    const date = new Date(query.get(key) || '');
+    if (!Number.isFinite(date.getTime())) continue;
+    const input = $(id);
+    input.valueAsNumber = date.getTime() - date.getTimezoneOffset() * 60000;
+    // A local time may occur twice when daylight saving ends. Keep the exact instant until edited.
+    input.dataset.utc = date.toISOString();
+    input.addEventListener('input', () => { delete input.dataset.utc; }, {once: true});
+  }
+  rememberSelection();
+  if ($('search-toggle').classList.contains('has-filter')) $('search-toggle').click();
+}
+async function copyCatalogueLink() {
+  const url = new URL(location.pathname, location.origin);
+  url.search = filters();
+  try {
+    await navigator.clipboard.writeText(url.href);
+    $('copy-link').textContent = 'Copied';
+    setTimeout(() => { $('copy-link').textContent = 'Copy link'; }, 1800);
+  } catch (_) {
+    window.prompt('Copy this leaderboard link:', url.href);
+  }
 }
 async function api(path, options = {}) {
   if (window.prsimLocal) return window.prsimLocal.read(path, options);
@@ -328,6 +382,7 @@ function populateFilters(options) {
       option.selected = selected.has(option.value);
       select.append(option);
     }
+    if (select.selectedOptions.length < selected.size) $('filter-warning').hidden = false;
     filterWidgets.get(group).render();
   }
 }
@@ -390,6 +445,7 @@ function basketSection(basket, page) {
 let catalogueObserver = null;
 async function renderCatalogue(version) {
   const query = filters();
+  syncCatalogueUrl(query);
   const data = await allPages('/baskets', query);
   if (version !== generation) return;
   populateFilters(data.filter_options);
@@ -693,16 +749,20 @@ function taskChanged() {
   try {sessionStorage.setItem('prsim-task-sorting', JSON.stringify({sort: $('task-sort').value, direction: $('task-direction').value}));} catch (_) {}
   reload();
 }
-function changed(event) {
-  if (event?.target === $('sort') && $('sort').value === 'eta') $('direction').value = 'desc';
+function rememberSelection() {
   $('search-toggle').classList.toggle('has-filter', ['search', 'date-from', 'date-to'].some(id => $(id).value));
   try { sessionStorage.setItem('prsim-selection', JSON.stringify({pr: $('pr').value, file: $('file').value, statuses: [...document.querySelectorAll('#statuses input:checked')].map(i => i.value)})); } catch (_) {}
+}
+function changed(event) {
+  if (event?.target === $('sort') && $('sort').value === 'eta') $('direction').value = 'desc';
+  $('filter-warning').hidden = true;
+  rememberSelection();
   offsets.clear(); reload();
 }
 for (const input of document.querySelectorAll('#statuses input')) input.addEventListener('change', changed);
 for (const id of ['task-sort', 'task-direction']) $(id).addEventListener('change', taskChanged);
 $('task-order-reset').addEventListener('click', () => {$('task-sort').value = 'task_order'; taskChanged();});
-for (const id of ['pr', 'file', 'sort', 'direction', 'date-from', 'date-to', ...groups.map(g => 'filter-' + g)]) $(id).addEventListener('change', changed);
+for (const id of [...catalogueSelects, 'date-from', 'date-to', ...groups.map(g => 'filter-' + g)]) $(id).addEventListener('change', changed);
 $('search-toggle').addEventListener('click', () => {
   const open = $('search-fields').hidden;
   $('search-fields').hidden = !open; $('search-toggle').setAttribute('aria-expanded', String(open));
@@ -725,6 +785,11 @@ try {
     for (const input of document.querySelectorAll('#statuses input')) input.checked = saved.statuses.includes(input.value);
   }
 } catch (_) {}
+if (cataloguePage) {
+  $('copy-link').addEventListener('click', copyCatalogueLink);
+  $('search').addEventListener('change', () => syncCatalogueUrl(filters()));
+  if (location.search) restoreCatalogue(new URLSearchParams(location.search));
+}
 for (const group of groups) filterWidgets.set(group, createFilter(group));
 try {
   const saved = JSON.parse(sessionStorage.getItem('prsim-task-sorting'));
