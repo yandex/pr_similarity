@@ -11,7 +11,10 @@ const categories = ['cache_read', 'input', 'output', 'cache_write', 'reasoning']
 const statusLabels = {'OK': 'OK', 'no-op': 'No-op', 'timeout': 'Timeout', 'fail': 'Fail'};
 const scoreClass = value => value === null || value === undefined ? 'score-unknown' : value >= .75 ? 'score-high' : value >= .4 ? 'score-medium' : 'score-low';
 const taskClass = row => row.status_counts.fail ? 'health-fail' : row.status_counts['no-op'] || row.status_counts.timeout ? 'health-warn' : 'health-ok';
-const statusSummary = row => Object.entries(row.status_counts).map(([s,c]) => statusLabels[s] + ': ' + c).join(' · ');
+const taskStatuses = [...document.querySelectorAll('#statuses input')].map(({value: key}) =>
+  [key, statusLabels[key], key.toLowerCase().replace('-', '')]
+);
+const statusSummary = row => taskStatuses.map(([key, label]) => label + ': ' + row.status_counts[key]).join(' · ');
 const groups = ['user', 'model', 'setup', 'basket'];
 const dateFilters = [['date-from', 'from'], ['date-to', 'to']];
 const catalogueSelects = ['pr', 'file', 'sort', 'direction'];
@@ -1071,15 +1074,14 @@ runRow=function(row,position){const tr=originalRow(row,position);
  const taskCell = tr.cells[8];
  taskCell.className = 'numeric task-status-cell';
  delete taskCell.dataset.tip;
- const statuses = [['OK', 'OK', 'ok'], ['no-op', 'No-op', 'noop'], ['timeout', 'Timeout', 'timeout'], ['fail', 'Fail', 'fail']];
- const summary = statuses.map(([key, label]) => label + ': ' + row.status_counts[key]).join(' · ');
+ const summary = statusSummary(row);
  const breakdown = button('', event => {
    event.stopPropagation();
    openPanel(breakdown, 'Task statuses', node('p', 'All tasks. ' + summary));
  }, 'task-status-breakdown');
  breakdown.dataset.tip = 'All tasks. ' + summary;
  breakdown.setAttribute('aria-label', 'All tasks. ' + summary);
- statuses.forEach(([key, label, color], index) => {
+ taskStatuses.forEach(([key, label, color], index) => {
    if (index) breakdown.append(node('span', '/', 'task-status-separator'));
    const value = node('span', String(row.status_counts[key]), 'task-status-count task-status-' + color);
    value.dataset.status = key;
@@ -1188,12 +1190,9 @@ runRow = function(row, position) {
    return box;
  });
  const tasks = tr.cells[8].querySelector('.task-status-breakdown');
- const taskRows = () => tooltipRows([
-   ['OK', row.status_counts.OK, 'task-status-ok'],
-   ['No-op', row.status_counts['no-op'], 'task-status-noop'],
-   ['Timeout', row.status_counts.timeout, 'task-status-timeout'],
-   ['Fail', row.status_counts.fail, 'task-status-fail']
- ]);
+ const taskRows = () => tooltipRows(taskStatuses.map(([key, label, color]) =>
+   [label, row.status_counts[key], 'task-status-' + color]
+ ));
  bindTip(tasks, 'Task statuses · all tasks', taskRows);
  tasks.onclick = event => {event.stopPropagation();openTip(tasks);};
  return tr;
@@ -1345,7 +1344,9 @@ function buildRunSummary(row) {
    cards.append(summaryCard(label, value, scoreClass(row[field])));
  }
  const counts = node('div', null, 'task-counts-visible');
- for(const [key,label,cls] of [['OK','OK','ok'],['no-op','No-op','noop'],['timeout','Timeout','timeout'],['fail','Fail','fail']]) counts.append(node('span', row.status_counts[key]+' '+label, 'task-status-'+cls));
+ for (const [key, label, color] of taskStatuses) {
+   counts.append(node('span', row.status_counts[key] + ' ' + label, 'task-status-' + color));
+ }
  const taskCard = summaryCard('Tasks', counts);
  taskCard.append(node('div', row.selected_tasks + ' / ' + row.total_tasks + ' selected for metrics', 'selection-note'));
  const tokens = summaryCard('Tokens', summaryValue(compact(displayedAmount(row.tokens.total)), row.tokens.total.status === 'complete' ? null : row.tokens.total.status));

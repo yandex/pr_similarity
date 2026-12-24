@@ -10,9 +10,9 @@
 - Leaderboard links preserve date ranges in UTC with microsecond precision.
   The viewer shows local time offsets during repeated hours and warns when it
   adjusts a skipped time or drops an invalid date or unavailable filter.
-- The leaderboard, web reports and offline HTML reports now list task statuses
-  in the same order: OK, Timeout, No-op, Fail. The first three remain selected
-  by default.
+- The status checkboxes and **Tasks** counts on the leaderboard, in web reports
+  and in offline HTML reports now follow the same order (OK, Timeout, No-op,
+  Fail). The first three statuses remain selected by default.
 - The benchmark removes temporary Python command copies even after repeated
   Ctrl+C or a log closing error. If SIGINT or SIGTERM first arrives during
   cleanup, the command exits with 130 or 143 respectively and keeps the saved
