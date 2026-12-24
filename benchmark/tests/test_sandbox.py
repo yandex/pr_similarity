@@ -94,7 +94,7 @@ def test_open_code_runs_inside_namespace(tmp_path: Path) -> None:
         timeout=15,
         check=True,
     )
-    assert result.stdout.strip() == '1.18.33'
+    assert result.stdout.strip() == '1.19.6'
 
 
 def test_preflight_creates_private_mount_directories(tmp_path: Path) -> None:

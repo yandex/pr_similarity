@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.9
+
+- Use **Copy link** to share leaderboard filters, sort order and scoring
+  settings. Filters stay selected when a run is temporarily unavailable.
+  Reports opened from the leaderboard inherit those settings, even
+  in a new tab. Changing or resetting metrics updates the web report URL.
+  Reload, Back and Forward restore the selection from the URL.
+- Leaderboard links preserve date ranges in UTC with microsecond precision.
+  The viewer shows local time offsets during repeated hours and warns when it
+  adjusts a skipped time or drops an invalid date or unavailable filter.
+- The leaderboard, web reports and offline HTML reports now list task statuses
+  in the same order: OK, Timeout, No-op, Fail. The first three remain selected
+  by default.
+- The benchmark removes temporary Python command copies even after repeated
+  Ctrl+C or a log closing error. If SIGINT or SIGTERM first arrives during
+  cleanup, the command exits with 130 or 143 respectively and keeps the saved
+  run result. SIGKILL can still leave temporary files behind.
+- The benchmark sandbox smoke test now expects OpenCode 1.19.6 when
+  `BENCHMARK_TEST_OPENCODE` is set.
+- Source exports now include module files even when the checkout sits inside
+  a directory such as `build/` or `dist/`. The exporter skips build artifacts
+  within the checkout and stops if it cannot read a required directory.
+
 ## 0.3.8
 
 - Local agent resources now decode percent escapes in absolute `file:` URIs

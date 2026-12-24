@@ -37,6 +37,69 @@ def _forbidden_model(*_args: object, **_kwargs: object) -> NoReturn:
     raise AssertionError('Python preparation must finish before native execution.')
 
 
+@pytest.mark.parametrize(('number', 'expected'), [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
+def test_first_signal_during_bin_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, number: signal.Signals, expected: int
+) -> None:
+    """A late signal changes the exit code while preserving completed work and cleanup."""
+    provision_fixture(monkeypatch)
+    config, basket = config_and_basket(tmp_path)
+    source = tmp_path / 'bin'
+    source.mkdir()
+    roots: list[Path] = []
+    previous = signal.getsignal(number)
+    close = BinProjection.close
+
+    def interrupt(self: BinProjection) -> None:
+        """Deliver the first signal after finish() selected a successful exit code."""
+        roots.append(Path(self.mounts('/venv', (source,))[1]))
+        assert signal.getsignal(number) != previous
+        signal.raise_signal(number)
+        close(self)
+
+    monkeypatch.setattr(BinProjection, 'close', interrupt)
+    code, directory = coordinator.run(
+        config, basket, output=tmp_path / 'runs', attempt_function=fake_attempt(['success'])
+    )
+    assert signal.getsignal(number) == previous
+    assert len(roots) == 1 and not roots[0].exists()
+    assert Report.model_validate(read_json(directory / 'report.json')).run.status == 'completed'
+    assert code == expected
+
+
+def test_repeat_interrupt_during_cleanup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep cancellation handlers installed through bin removal and a failing observer close."""
+    provision_fixture(monkeypatch)
+    config, basket = config_and_basket(tmp_path)
+    source = tmp_path / 'bin'
+    source.mkdir()
+    roots: list[Path] = []
+    previous = signal.getsignal(signal.SIGINT)
+    close = coordinator.Command.close
+
+    def prepare(self: coordinator.Coordinator) -> None:
+        """Allocate real command copies before the first interrupt."""
+        assert self.runtime is not None and self.runtime.python is not None
+        roots.append(Path(self.runtime.python.bins.mounts('/venv', (source,))[1]))
+        signal.raise_signal(signal.SIGINT)
+
+    def fail_close(self: coordinator.Command) -> None:
+        """Deliver a second interrupt while the coordinator releases its observers."""
+        close(self)
+        assert signal.getsignal(signal.SIGINT) != previous
+        signal.raise_signal(signal.SIGINT)
+        raise RuntimeError('observer close failed')
+
+    monkeypatch.setattr(coordinator.Coordinator, 'prepare_sandbox', prepare)
+    # Leave close() to execute()'s finally block instead of closing early in finish().
+    monkeypatch.setattr(coordinator.Command, 'finish', lambda self, status: None)
+    monkeypatch.setattr(coordinator.Command, 'close', fail_close)
+    with pytest.raises(RuntimeError, match='observer close failed'):
+        coordinator.run(config, basket, output=tmp_path / 'runs', progress='off')
+    assert signal.getsignal(signal.SIGINT) == previous
+    assert len(roots) == 1 and not roots[0].exists()
+
+
 def test_setup_damage_fails_before_native_diagnostics(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Real setup can damage its own venv, but the subsequent check stops the agent."""
     projection_roots: list[Path] = []

@@ -86,7 +86,9 @@ def test_local_http_catalogue_cache_parity_queries_and_visibility(
     svc.admit_publication(
         'alice', 'busy-cache', rid, headers['X-Archive-SHA256'], headers['X-Report-SHA256'], overwrite=True
     )
-    assert client.get('/api/v1/baskets').json()['shown_runs'] == 0
+    busy = client.get('/api/v1/baskets').json()
+    assert busy['shown_runs'] == 0
+    assert busy['filter_options'] == expected['filter_options']
     assert client.get(path).json()['total'] == 0
     svc.publication_failed('alice', 'busy-cache', RuntimeError())
     assert client.get(path).json()['total'] == 1

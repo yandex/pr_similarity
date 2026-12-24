@@ -28,7 +28,8 @@ It starts with an empty catalogue.
 
 > [!NOTE]
 > To browse an existing service, open its HTTPS address; no local installation
-> is needed. See [Use the leaderboard](docs/leaderboard.md#use-the-leaderboard).
+> is needed. Use **Copy link** to share a comparison with its filters and
+> scoring settings. See [Use the leaderboard](docs/leaderboard.md#use-the-leaderboard).
 
 > [!IMPORTANT]
 > Benchmark publication requires verified HTTPS. Before uploading to this local

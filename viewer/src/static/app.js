@@ -13,10 +13,13 @@ const scoreClass = value => value === null || value === undefined ? 'score-unkno
 const taskClass = row => row.status_counts.fail ? 'health-fail' : row.status_counts['no-op'] || row.status_counts.timeout ? 'health-warn' : 'health-ok';
 const statusSummary = row => Object.entries(row.status_counts).map(([s,c]) => statusLabels[s] + ': ' + c).join(' · ');
 const groups = ['user', 'model', 'setup', 'basket'];
+const dateFilters = [['date-from', 'from'], ['date-to', 'to']];
+const catalogueSelects = ['pr', 'file', 'sort', 'direction'];
 const runId = window.prsimLocal?.runId ?? new URLSearchParams(location.search).get('run_id');
 const detail = Boolean(window.prsimLocal) || location.pathname === '/run';
 const usersPage = location.pathname === '/admin/users';
 const settingsPage = location.pathname === '/settings';
+const cataloguePage = !detail && !usersPage && !settingsPage;
 const basketExpanded = new Map();
 const offsets = new Map();
 const expandedTags = new Set();
@@ -98,12 +101,130 @@ function filters() {
   for (const group of groups) for (const option of $('filter-' + group).selectedOptions) query.append(group, option.value);
   if ($('search').value) query.set('q', $('search').value);
   if (pinnedOnly) query.set('pinned', '1');
-  for (const [id, key] of [['date-from', 'from'], ['date-to', 'to']]) {
-    if ($(id).value) query.set(key, new Date($(id).value).toISOString());
+  for (const [id, key] of dateFilters) {
+    const input = $(id);
+    if (input.dataset.utc) query.set(key, input.dataset.utc);
   }
   query.set('sort', $('sort').value);
   query.set('direction', $('direction').value);
   return query;
+}
+const defaultCatalogueQuery = filters();
+let explicitSelection = false;
+let currentSearch = location.search;
+let urlTimer;
+let lastUrlUpdate = -Infinity;
+function syncCatalogueUrl(query) {
+  clearTimeout(urlTimer);
+  // Coalesce rapid keyboard repeats below the browser's navigation rate limit.
+  const remaining = lastUrlUpdate + 200 - performance.now();
+  if (remaining > 0) {
+    urlTimer = setTimeout(() => writeCatalogueUrl(filters()), remaining);
+    return;
+  }
+  writeCatalogueUrl(query);
+}
+function writeCatalogueUrl(query) {
+  urlTimer = undefined;
+  const url = new URL(location.href);
+  for (const key of [...groups, ...catalogueSelects, 'statuses', 'q', 'pinned', 'from', 'to']) url.searchParams.delete(key);
+  if (explicitSelection || query.toString() !== defaultCatalogueQuery.toString()) {
+    for (const [key, value] of query) url.searchParams.append(key, value);
+  }
+  if (url.href !== location.href) {
+    history.replaceState(history.state, '', url);
+    lastUrlUpdate = performance.now();
+  }
+  currentSearch = location.search;
+}
+const lastValue = (query, key) => query.getAll(key).at(-1);
+function restoreSelection(query, selects) {
+  for (const id of selects) {
+    const value = lastValue(query, id);
+    if (value === undefined) continue;
+    if ([...$(id).options].some(option => option.value === value)) $(id).value = value;
+    else {
+      $(id).value = defaultCatalogueQuery.get(id);
+      $('filter-warning').hidden = false;
+    }
+  }
+  if (query.has('statuses')) {
+    const statuses = lastValue(query, 'statuses').split(',').filter(Boolean);
+    const known = statuses.filter(status => Object.hasOwn(statusLabels, status));
+    if (known.length !== statuses.length) $('filter-warning').hidden = false;
+    const selected = statuses.length && !known.length ? defaultCatalogueQuery.get('statuses').split(',') : known;
+    for (const input of document.querySelectorAll('#statuses input')) input.checked = selected.includes(input.value);
+  }
+}
+function validUtcDate(date) {
+  const year = date.getUTCFullYear();
+  return Number.isFinite(date.getTime()) && year >= 1 && year <= 9999;
+}
+function parseUtcBound(raw) {
+  if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]00:00)$/.test(raw)) return null;
+  const date = new Date(raw);
+  if (!validUtcDate(date)) return null;
+  // Date normalizes February 30 and 24:00 into the following day.
+  return date.toISOString().slice(0, 10) === raw.slice(0, 10) ? date : null;
+}
+function restoreCatalogue(query) {
+  explicitSelection = ['statuses', 'pr', 'file'].some(key => query.has(key));
+  restoreSelection(query, catalogueSelects);
+  // Seed the first request. populateFilters replaces these with the server's visible options.
+  for (const group of groups) {
+    for (const value of query.getAll(group)) $('filter-' + group).add(new Option(value, value, false, true));
+  }
+  const pinned = lastValue(query, 'pinned') ?? '0';
+  if (!['0', '1'].includes(pinned)) $('filter-warning').hidden = false;
+  pinnedOnly = pinned === '1';
+  $('pinned-only').setAttribute('aria-pressed', String(pinnedOnly));
+  $('search').value = lastValue(query, 'q') || '';
+  for (const [id, key] of dateFilters) {
+    const raw = lastValue(query, key);
+    if (!raw) continue;
+    const date = parseUtcBound(raw);
+    if (!date) {
+      $('filter-warning').hidden = false;
+      continue;
+    }
+    const input = $(id);
+    input.valueAsNumber = localMillis(date);
+    if (!input.value) {
+      // datetime-local cannot display a local year of zero.
+      input.type = 'text';
+      input.value = raw;
+      input.readOnly = true;
+      const remove = button('Clear ' + key, () => { clearDate(input); changed(); });
+      remove.id = id + '-clear';
+      input.after(remove);
+    }
+    // A local time may occur twice when daylight saving ends. Keep the exact instant until edited.
+    input.dataset.utc = raw;
+    if (!input.readOnly) showOffset(input, date);
+  }
+  rememberSelection();
+  if ($('search-toggle').classList.contains('has-filter')) $('search-toggle').click();
+}
+let copyTimer;
+let copyAttempt = 0;
+function resetCopy() {
+  copyAttempt++;
+  clearTimeout(copyTimer);
+  $('copy-link').textContent = 'Copy link';
+}
+async function copyCatalogueLink() {
+  resetCopy();
+  const attempt = copyAttempt;
+  const url = new URL(location.pathname, location.origin);
+  url.search = filters();
+  try {
+    await navigator.clipboard.writeText(url.href);
+    if (attempt !== copyAttempt || url.searchParams.toString() !== filters().toString()) return;
+    $('copy-link').textContent = 'Copied';
+    copyTimer = setTimeout(resetCopy, 1800);
+  } catch (_) {
+    if (attempt === copyAttempt) window.prompt('Copy this leaderboard link:', url.href);
+  }
 }
 async function api(path, options = {}) {
   if (window.prsimLocal) return window.prsimLocal.read(path, options);
@@ -217,19 +338,23 @@ function efficiencyView(row) {
   });
   return value;
 }
+function reportUrl(id, metrics) {
+  return '/run?run_id=' + encodeURIComponent(id) + '&' + metrics;
+}
 function runRow(row, position) {
   const tr = node('tr', null, 'run-row');
   tr.dataset.runId = row.run_id;
   tr.tabIndex = 0;
-  const destination = '/run?run_id=' + encodeURIComponent(row.run_id);
+  const link = node('a', row.display_name, 'run-name');
+  link.href = reportUrl(row.run_id, selection());
+  link.title = row.run_id;
   tr.addEventListener('click', event => {
-    if (!event.target.closest('button,a,input,select')) location.assign(destination);
+    if (!event.target.closest('button,a,input,select')) location.assign(link.href);
   });
-  tr.addEventListener('keydown', event => { if (event.key === 'Enter' && event.target === tr) location.assign(destination); });
+  tr.addEventListener('keydown', event => { if (event.key === 'Enter' && event.target === tr) location.assign(link.href); });
   tr.append(numericCell(position));
   const pinned = node('td'); pinned.append(pinButton(row)); tr.append(pinned);
   const name = node('td');
-  const link = node('a', row.display_name, 'run-name'); link.href = destination; link.title = row.run_id;
   name.append(link, node('div', row.user + ' · ' + row.runtime, 'run-meta'), node('div', row.status, 'run-meta')); tr.append(name);
   for (const group of ['model', 'setup']) tr.append(tagsCell(row, group));
   const date = node('td', dateText(row.created_at)); date.title = dateTitle(row.created_at); tr.append(date);
@@ -315,6 +440,7 @@ function createFilter(group) {
   select.parentElement.replaceWith(root);
   select.hidden = true; select.tabIndex = -1; select.setAttribute('aria-hidden', 'true');
   root.append(caption, select, field, menu);
+  render();
   return {render, close, reset() {search.value = ''; close(false); render();}};
 }
 function populateFilters(options) {
@@ -328,6 +454,7 @@ function populateFilters(options) {
       option.selected = selected.has(option.value);
       select.append(option);
     }
+    if (select.selectedOptions.length < selected.size) $('filter-warning').hidden = false;
     filterWidgets.get(group).render();
   }
 }
@@ -388,12 +515,22 @@ function basketSection(basket, page) {
   return section;
 }
 let catalogueObserver = null;
+let linkedMetrics;
 async function renderCatalogue(version) {
+  // Existing rows remain interactive while the request is pending or if it fails.
+  const metrics = selection().toString();
+  if (metrics !== linkedMetrics) {
+    for (const row of document.querySelectorAll('tr.run-row')) {
+      row.querySelector('a.run-name').href = reportUrl(row.dataset.runId, metrics);
+    }
+    linkedMetrics = metrics;
+  }
   const query = filters();
+  syncCatalogueUrl(query);
   const data = await allPages('/baskets', query);
   if (version !== generation) return;
   populateFilters(data.filter_options);
-  if (query.toString() !== filters().toString()) {offsets.clear(); return renderCatalogue(version);}
+  if (query.toString() !== filters().toString()) {resetCopy(); offsets.clear(); return renderCatalogue(version);}
   $('counts').textContent = data.shown_runs + ' shown / ' + data.total_runs + ' runs';
   catalogueObserver?.disconnect();
   catalogueObserver = new IntersectionObserver(entries => {
@@ -693,31 +830,115 @@ function taskChanged() {
   try {sessionStorage.setItem('prsim-task-sorting', JSON.stringify({sort: $('task-sort').value, direction: $('task-direction').value}));} catch (_) {}
   reload();
 }
-function changed(event) {
-  if (event?.target === $('sort') && $('sort').value === 'eta') $('direction').value = 'desc';
+function rememberSelection() {
   $('search-toggle').classList.toggle('has-filter', ['search', 'date-from', 'date-to'].some(id => $(id).value));
   try { sessionStorage.setItem('prsim-selection', JSON.stringify({pr: $('pr').value, file: $('file').value, statuses: [...document.querySelectorAll('#statuses input:checked')].map(i => i.value)})); } catch (_) {}
+}
+function changed(event) {
+  if (cataloguePage) resetCopy();
+  if (event?.target === $('sort') && $('sort').value === 'eta') $('direction').value = 'desc';
+  $('filter-warning').hidden = true;
+  applySelection();
+}
+function applySelection() {
+  clearTimeout(searchTimer);
+  searchTimer = undefined;
+  if (detail && !window.prsimLocal) {
+    const url = new URL(location.href);
+    for (const [key, value] of selection()) url.searchParams.set(key, value);
+    if (url.href !== location.href) history.replaceState(history.state, '', url);
+    currentSearch = location.search;
+  }
+  rememberSelection();
   offsets.clear(); reload();
 }
 for (const input of document.querySelectorAll('#statuses input')) input.addEventListener('change', changed);
 for (const id of ['task-sort', 'task-direction']) $(id).addEventListener('change', taskChanged);
 $('task-order-reset').addEventListener('click', () => {$('task-sort').value = 'task_order'; taskChanged();});
-for (const id of ['pr', 'file', 'sort', 'direction', 'date-from', 'date-to', ...groups.map(g => 'filter-' + g)]) $(id).addEventListener('change', changed);
+function localMillis(date) {
+  return date.getTime() - date.getTimezoneOffset() * 60000;
+}
+function clearDate(input) {
+  $(input.id + '-clear')?.remove();
+  $(input.id + '-offset')?.remove();
+  $(input.id + '-warning')?.remove();
+  input.readOnly = false;
+  input.type = 'datetime-local';
+  input.value = '';
+  delete input.dataset.utc;
+}
+function showOffset(input, date) {
+  $(input.id + '-offset')?.remove();
+  if (!date) return;
+  const offset = new Intl.DateTimeFormat('en', {timeZoneName: 'longOffset'})
+    .formatToParts(date).find(part => part.type === 'timeZoneName');
+  const label = node('small', offset.value);
+  label.id = input.id + '-offset';
+  input.after(label);
+}
+function editDate(input) {
+  let message;
+  let date;
+  if (input.value) {
+    date = new Date(input.value);
+    if (input.dataset.utc) {
+      // During a repeated hour, prefer the previous occurrence if it still fits.
+      const offset = new Date(input.dataset.utc).getTimezoneOffset();
+      const candidate = new Date(input.valueAsNumber + offset * 60000);
+      if (localMillis(candidate) === input.valueAsNumber) date = candidate;
+    }
+    if (!validUtcDate(date)) {
+      message = 'Date filter ignored. Choose a UTC year from 1 to 9999.';
+      date = null;
+    } else if (localMillis(date) !== input.valueAsNumber) {
+      input.valueAsNumber = localMillis(date);
+      message = 'This local time does not exist. Adjusted to the next valid hour.';
+    }
+  }
+  if (date) input.dataset.utc = date.toISOString();
+  else delete input.dataset.utc;
+  showOffset(input, date);
+  $(input.id + '-warning')?.remove();
+  if (message) {
+    const warning = node('small', message);
+    warning.id = input.id + '-warning';
+    warning.setAttribute('role', 'alert');
+    input.after(warning);
+  }
+  changed();
+}
+for (const [id] of dateFilters) $(id).addEventListener('input', () => editDate($(id)));
+for (const id of [...catalogueSelects, ...groups.map(g => 'filter-' + g)]) $(id).addEventListener('change', changed);
 $('search-toggle').addEventListener('click', () => {
   const open = $('search-fields').hidden;
   $('search-fields').hidden = !open; $('search-toggle').setAttribute('aria-expanded', String(open));
 });
-$('search').addEventListener('input', () => { clearTimeout(searchTimer); searchTimer = setTimeout(changed, 200); });
+$('search').addEventListener('input', () => {
+  resetCopy();
+  $('filter-warning').hidden = true;
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(applySelection, 200);
+});
 $('pinned-only').addEventListener('click', () => { pinnedOnly = !pinnedOnly; $('pinned-only').setAttribute('aria-pressed', String(pinnedOnly)); changed(); });
-$('reset').addEventListener('click', () => {
+function clearCatalogue() {
+  clearTimeout(urlTimer);
+  urlTimer = undefined;
+  lastUrlUpdate = -Infinity;
+  clearTimeout(searchTimer);
+  searchTimer = undefined;
+  resetCopy();
+  $('filter-warning').hidden = true;
+  explicitSelection = false;
   for (const input of document.querySelectorAll('#statuses input')) input.checked = input.value !== 'fail';
   $('pr').value = 'LCpr'; $('file').value = 'LCf'; $('sort').value = 'score'; $('direction').value = 'desc';
-  for (const id of ['search', 'date-from', 'date-to']) $(id).value = '';
-  for (const group of groups) for (const option of $('filter-' + group).options) option.selected = false;
+  $('search').value = '';
+  for (const [id] of dateFilters) clearDate($(id));
+  for (const group of groups) $('filter-' + group).replaceChildren();
   for (const widget of filterWidgets.values()) widget.reset();
   pinnedOnly = false; $('pinned-only').setAttribute('aria-pressed', 'false');
-  $('search-fields').hidden = true; $('search-toggle').setAttribute('aria-expanded', 'false'); changed();
-});
+  $('search-fields').hidden = true; $('search-toggle').setAttribute('aria-expanded', 'false');
+}
+$('reset').addEventListener('click', () => { clearCatalogue(); changed(); });
 try {
   const saved = JSON.parse(sessionStorage.getItem('prsim-selection'));
   if (saved && ['Mpr','FCpr','LCpr'].includes(saved.pr) && ['Mf','LCf'].includes(saved.file) && Array.isArray(saved.statuses) && saved.statuses.every(s => ['OK','no-op','timeout','fail'].includes(s))) {
@@ -725,6 +946,34 @@ try {
     for (const input of document.querySelectorAll('#statuses input')) input.checked = saved.statuses.includes(input.value);
   }
 } catch (_) {}
+if (cataloguePage) {
+  $('copy-link').addEventListener('click', copyCatalogueLink);
+  $('search').addEventListener('change', () => syncCatalogueUrl(filters()));
+  if (location.search) restoreCatalogue(new URLSearchParams(location.search));
+  window.addEventListener('popstate', () => {
+    // A pending edit belongs to the entry we just left, even if the queries still match.
+    if (location.search === currentSearch && !searchTimer && !urlTimer) return;
+    clearCatalogue();
+    restoreCatalogue(new URLSearchParams(location.search));
+    for (const widget of filterWidgets.values()) widget.render();
+    offsets.clear();
+    reload();
+  });
+} else if (detail && !window.prsimLocal) {
+  // A direct report link may inherit some settings from the tab on first load.
+  const initialSelection = selection();
+  const metrics = ['pr', 'file'];
+  restoreSelection(new URLSearchParams(location.search), metrics);
+  window.addEventListener('popstate', () => {
+    if (location.search === currentSearch) return;
+    currentSearch = location.search;
+    $('filter-warning').hidden = true;
+    restoreSelection(initialSelection, metrics);
+    restoreSelection(new URLSearchParams(currentSearch), metrics);
+    rememberSelection();
+    reload();
+  });
+}
 for (const group of groups) filterWidgets.set(group, createFilter(group));
 try {
   const saved = JSON.parse(sessionStorage.getItem('prsim-task-sorting'));

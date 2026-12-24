@@ -786,16 +786,24 @@ class Coordinator:
         try:
             self.prepare()
             self.schedule()
-            return self.finish()
+            status, directory = self.finish()
         except OPERATION_ERRORS as error:
             self.stop.set()
-            return self.failed(error)
+            status, directory = self.failed(error)
         finally:
-            for number, previous in self.originals.items():
-                signal.signal(number, previous)
-            self.command.close()
-            if self.runtime is not None and self.runtime.python is not None:
-                self.runtime.python.bins.close()
+            try:
+                try:
+                    self.command.close()
+                finally:
+                    if self.runtime is not None and self.runtime.python is not None:
+                        self.runtime.python.bins.close()
+            finally:
+                for number, previous in self.originals.items():
+                    signal.signal(number, previous)
+        # The first signal can arrive after finish() has persisted the final report.
+        if self.stop.signal_number is not None:
+            status = 128 + self.stop.signal_number
+        return status, directory
 
 
 def _inode(value: os.stat_result) -> tuple[int, int]:

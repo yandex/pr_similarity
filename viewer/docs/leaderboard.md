@@ -14,6 +14,33 @@ explicit messages. Expanded tasks show raw line-change and changed-file counts
 for Human PR and Agent Solution; Partial counts omit files over display limits.
 These counts are separate from normalized scoring weights.
 
+The address bar updates as you filter and sort the leaderboard. Copy the
+address or choose **Copy link** to share the selected baskets, users, models,
+setup tags, pinned-only filter, search text, dates, task statuses, aggregations
+and sort order. Check the search text before sharing. **Copy link** omits
+unrelated URL parameters and includes the scoring settings even at their
+defaults. Opening a report from the table carries those scoring settings into
+the report, including when you open it in a new tab. In a web report, changing
+**Run Metric Settings** or choosing **Reset** updates the report URL so a
+reload keeps the new selection. Back and Forward restore the scoring settings
+from the report address.
+
+On the leaderboard, **Reset** clears the filters from the address. Opening
+the bare home URL uses the receiving tab's saved scoring settings.
+
+Dates use UTC in links and local time in the controls. When editing a link
+by hand, include the time zone, for example `from=2026-09-30T12:00:00Z`.
+The viewer warns if it drops an invalid date. When local clocks move back,
+the offset beside each field identifies which occurrence you selected.
+If you enter a time skipped by a clock change, the viewer shows the adjusted
+time and a warning.
+
+The link opens the live catalogue, so newly published runs can appear. Baskets
+use their full hashes. If a filter is no longer available, the viewer removes
+it and displays a warning. If a link mixes known and unknown task statuses,
+the viewer keeps the known ones. It uses the defaults when none are recognized.
+An explicit `statuses=` keeps the selection empty.
+
 The config button shows one safe native `opencode.json`, including the model,
 reasoning options, skills and instructions. Resource paths are relative to the
 agent directory in the downloaded archive. Copy and Download save the displayed
