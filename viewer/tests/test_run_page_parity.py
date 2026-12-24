@@ -6,12 +6,28 @@ import subprocess
 from pathlib import Path
 from urllib.parse import urlencode
 
-from playwright.sync_api import expect
+from playwright.sync_api import Page, expect
 from test_producer_roundtrip import _producer_archive
 from test_ui import BrowserPage
 from viewer.validation.archive import validate_archive
 
 pytest_plugins = ['test_ui']
+
+
+def _check_task_status_order(page: Page, origin: str, run_id: str, task_count: int) -> None:
+    """Check that leaderboard and run counts follow the checkbox order."""
+    page.goto(origin)
+    counts = page.locator('tr.run-row').first.locator('.task-status-count')
+    expect(counts).to_have_count(4)
+    statuses = page.locator('#statuses input').evaluate_all('inputs => inputs.map(input => input.value)')
+    assert counts.evaluate_all('counts => counts.map(count => count.dataset.status)') == statuses
+    labels = page.locator('#statuses label').all_inner_texts()
+    page.goto(origin + '/run?run_id=' + run_id)
+    expect(page.locator('.run-overview')).to_be_visible()
+    expect(page.locator('.task')).to_have_count(task_count)
+    assert [text.split()[-1] for text in page.locator('.task-counts-visible span').all_inner_texts()] == [
+        label.strip() for label in labels
+    ]
 
 
 def test_actual_archive_has_online_offline_run_page_parity(browser_page: BrowserPage, tmp_path: Path) -> None:
@@ -31,9 +47,7 @@ def test_actual_archive_has_online_offline_run_page_parity(browser_page: Browser
         timeout=90,
     )
     assert result.returncode == 0, result.stderr
-    page.goto(origin + '/run?run_id=' + rid)
-    expect(page.locator('.run-overview')).to_be_visible()
-    expect(page.locator('.task')).to_have_count(len(imported.report.tasks))
+    _check_task_status_order(page, origin, rid, len(imported.report.tasks))
     server_metrics = page.locator('.run-summary-grid').inner_text()
     assert page.context.browser is not None
     local_context = page.context.browser.new_context(viewport={'width': 1600, 'height': 1100})
