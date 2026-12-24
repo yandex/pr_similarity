@@ -185,13 +185,15 @@ def test_partial_metrics_tooltip_duration_and_layout(
     page.locator('#sort').select_option('eta')
     expect(page.locator('#sort')).to_have_value('eta')
     expect(page.locator('#direction')).to_have_value('desc')
+    sorted_url = page.url
+    assert 'sort=eta' in sorted_url
     tokens = row.locator('td[data-label="Tokens"]').locator('button')
     expect(tokens.locator('.compact-total')).to_have_text('127')
     expect(tokens.locator('.usage-status')).to_have_text('Partial')
     tokens.focus()
     expect(page.locator('.unified-popover:visible')).to_contain_text('Partial = known subtotal')
     tokens.click()
-    assert page.url == origin + '/'
+    assert page.url == sorted_url
     page.keyboard.press('Escape')
     row.locator('td[data-label="Cost"]').locator('button').click()
     expect(page.locator('.unified-popover:visible')).to_contain_text('Subscription zero reported')

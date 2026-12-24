@@ -6,7 +6,7 @@ import time
 import uuid
 from collections.abc import Iterator
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import parse_qs, quote, urlsplit
 
 import httpx
 import pytest
@@ -205,6 +205,100 @@ def test_catalogue_filters_pinned_expansion_and_task_statuses(
     )
     assert float(agent_c_row.locator('td').nth(6).inner_text()) == 0.2
     page.screenshot(path='/tmp/prsim-viewer-catalogue.png', full_page=True)
+
+
+def test_leaderboard_link_restores_filters_and_metrics_in_another_tab(browser_page: BrowserPage) -> None:
+    """A shared comparison overrides tab preferences and keeps distinct efforts and basket identity."""
+    page, origin, _, _ = browser_page
+    page.context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=origin)
+    page.context.new_cdp_session(page).send('Emulation.setTimezoneOverride', {'timezoneId': 'UTC'})
+    page.goto(origin + '/?unrelated=private')
+    expect(page.locator('tr.run-row')).to_have_count(3)
+    history_length = page.evaluate('history.length')
+    page.get_by_role('button', name='Choose Model').click()
+    for model in ['openai/Alpha [high]', 'openai/Alpha [low]']:
+        page.get_by_role('checkbox', name=model, exact=True).check()
+    page.keyboard.press('Escape')
+    page.get_by_role('button', name='Choose Baskets').click()
+    page.get_by_role('checkbox', name='Basket A [').check()
+    page.keyboard.press('Escape')
+    basket = page.locator('#filter-basket').input_value()
+    page.locator('#statuses input[value=fail]').check()
+    page.locator('#pr').select_option('FCpr')
+    page.locator('#file').select_option('Mf')
+    page.locator('#sort').select_option('eta')
+    page.locator('#direction').select_option('asc')
+    page.locator('#search-toggle').click()
+    page.locator('#search').fill('Agent')
+    page.locator('#date-from').fill('2020-11-01T06:30')
+    expect(page.locator('tr.run-row')).to_have_count(2)
+    page.wait_for_url(lambda url: 'from=' in url)
+    address = page.url
+    assert page.evaluate('history.length') == history_length
+    query = parse_qs(urlsplit(address).query)
+    assert query.pop('unrelated') == ['private']
+    assert query['basket'] == [basket]
+    page.get_by_role('button', name='Copy link', exact=True).click()
+    expect(page.locator('#copy-link')).to_have_text('Copied')
+    link = page.evaluate('navigator.clipboard.readText()')
+    assert link.startswith(origin + '/?') and parse_qs(urlsplit(link).query) == query
+
+    other = page.context.new_page()
+    # 06:30 UTC is the second occurrence of 01:30 in New York on this date.
+    page.context.new_cdp_session(other).send('Emulation.setTimezoneOverride', {'timezoneId': 'America/New_York'})
+    other.add_init_script('''if (location.pathname === '/') {
+        sessionStorage.setItem('prsim-selection', JSON.stringify({pr: 'Mpr', file: 'LCf', statuses: ['OK']}));
+    }''')
+    with other.expect_request('**/baskets/*/runs?*') as runs:
+        other.goto(address)
+    params = parse_qs(urlsplit(runs.value.url).query)
+    assert params['sort'] == ['eta'] and params['direction'] == ['asc']
+    assert params['basket'] == [basket]
+    assert params['model'] == ['openai/Alpha [high]', 'openai/Alpha [low]']
+    assert params['from'] == ['2020-11-01T06:30:00.000Z']
+    expect(other.locator('tr.run-row')).to_have_count(2)
+    expect(other.locator('#filter-warning')).to_be_hidden()
+    expect(other.locator('#filter-model')).to_have_values(['openai/Alpha [high]', 'openai/Alpha [low]'])
+    expect(other.locator('#filter-basket')).to_have_values([basket])
+    expect(other.locator('#sort')).to_have_value('eta')
+    expect(other.locator('#direction')).to_have_value('asc')
+    expect(other.locator('#search')).to_be_visible()
+    expect(other.locator('#search')).to_have_value('Agent')
+    expect(other.locator('#date-from')).to_have_value('2020-11-01T01:30')
+    row = other.locator('tr.run-row').filter(has_text='Agent C')
+    expect(row.locator('td[data-label="Score"]')).to_have_text('0.200')
+    link_to_run = row.get_by_role('link', name='Agent C', exact=True)
+    link_to_run.click()
+    expect(other.locator('.task')).to_have_count(1)
+    expect(other.locator('#pr')).to_have_value('FCpr')
+    expect(other.locator('#file')).to_have_value('Mf')
+    expect(other.locator('#statuses input[value=fail]')).to_be_checked()
+    expect(other.locator('#copy-link')).to_be_hidden()
+
+
+def test_leaderboard_link_empty_statuses_and_reset(browser_page: BrowserPage) -> None:
+    """Empty statuses are intentional. Stale choices and invalid sort keys cannot break the catalogue."""
+    page, origin, _, _ = browser_page
+    page.goto(origin + '/?statuses=&pinned=1&sort=unknown&from=invalid')
+    expect(page.locator('#counts')).to_have_text('0 shown / 3 runs')
+    expect(page.locator('#statuses input:checked')).to_have_count(0)
+    expect(page.locator('#pinned-only')).to_have_attribute('aria-pressed', 'true')
+    expect(page.locator('#sort')).to_have_value('score')
+    expect(page.locator('#date-from')).to_have_value('')
+    page.locator('#reset').click()
+    expect(page.locator('tr.run-row')).to_have_count(3)
+    assert page.url == origin + '/'
+    page.reload()
+    expect(page.locator('tr.run-row')).to_have_count(3)
+    expect(page.locator('#statuses input:checked')).to_have_count(3)
+
+    page.goto(origin + '/?basket=gone')
+    expect(page.locator('tr.run-row')).to_have_count(3)
+    expect(page.locator('#filter-basket')).to_have_values([])
+    expect(page.locator('#filter-warning')).to_be_visible()
+    page.wait_for_url(lambda url: 'basket=' not in url)
+    page.locator('#reset').click()
+    expect(page.locator('#filter-warning')).to_be_hidden()
 
 
 def test_run_expands_without_url_change_and_escapes_html(
@@ -983,3 +1077,393 @@ def test_basket_failure_has_local_retry(browser_page: BrowserPage) -> None:
     expect(page.locator('tr.run-row')).to_have_count(3)
     assert len(calls) == 3
     assert calls[-1] == failed_url
+
+
+def test_leaderboard_repeated_parameters(browser_page: BrowserPage) -> None:
+    """Use the same scalar values as the API for repeated scoring parameters."""
+    page, origin, _, _ = browser_page
+    page.goto(origin + '/?statuses=OK&statuses=fail&pr=FCpr&pr=Mpr&file=Mf&file=LCf')
+    row = page.locator('tr.run-row').filter(has_text='Agent C')
+    expect(row.locator('td[data-label="Score"]')).to_have_text('0.200')
+    expect(page.locator('#pr')).to_have_value('Mpr')
+    expect(page.locator('#file')).to_have_value('LCf')
+    assert parse_qs(urlsplit(page.url).query)['statuses'] == ['fail']
+
+
+def test_leaderboard_invalid_settings(browser_page: BrowserPage) -> None:
+    """Discard obsolete options consistently across tabs and explain the fallback."""
+    page, origin, _, _ = browser_page
+    page.goto(origin + '/?pr=Mpr&file=Mf&statuses=fail')
+    expect(page.locator('tr.run-row')).to_have_count(3)
+    page.goto(origin + '/?pr=retired&file=retired')
+    expect(page.locator('#filter-warning')).to_be_visible()
+    expect(page.locator('#pr')).to_have_value('LCpr')
+    expect(page.locator('#file')).to_have_value('LCf')
+
+    page.goto(origin + '/?statuses=OK,unknown')
+    expect(page.locator('#filter-warning')).to_be_visible()
+    expect(page.locator('#statuses input:checked')).to_have_count(1)
+    expect(page.locator('#statuses input[value=OK]')).to_be_checked()
+    page.goto(origin + '/?statuses=unknown')
+    expect(page.locator('#filter-warning')).to_be_visible()
+    expect(page.locator('#statuses input:checked')).to_have_count(3)
+
+    page.goto(origin + '/?pinned=true')
+    expect(page.locator('#filter-warning')).to_be_visible()
+    expect(page.locator('#pinned-only')).to_have_attribute('aria-pressed', 'false')
+
+
+def test_leaderboard_selection_after_error(browser_page: BrowserPage) -> None:
+    """Allow removing a restored model when the first request fails."""
+    page, origin, _, _ = browser_page
+    page.route('**/api/v1/baskets?*', lambda route: route.fulfill(status=503, json={}), times=1)
+    page.goto(origin + '/?model=openai%2FAlpha+%5Bhigh%5D&pr=Mpr')
+    expect(page.locator('#error')).to_be_visible()
+    page.get_by_role('button', name='Remove openai/Alpha [high] from Model').click()
+    expect(page.locator('tr.run-row')).to_have_count(3)
+    page.wait_for_url(lambda url: 'model=' not in url)
+    expect(page.locator('#pr')).to_have_value('Mpr')
+
+
+def test_leaderboard_storage_failure(browser_page: BrowserPage) -> None:
+    """Use link settings even if the previous preferences cannot be replaced."""
+    page, origin, _, _ = browser_page
+    page.add_init_script('''Storage.prototype.setItem = () => {
+        throw new DOMException('Full', 'QuotaExceededError');
+    };''')
+    page.goto(origin + '/?statuses=fail&pr=FCpr&file=Mf')
+    page.get_by_role('link', name='Agent C', exact=True).click()
+    expect(page.locator('.task')).to_have_count(1)
+    expect(page.locator('#statuses input[value=fail]')).to_be_checked()
+    expect(page.locator('#pr')).to_have_value('FCpr')
+    expect(page.locator('#file')).to_have_value('Mf')
+
+
+def test_leaderboard_cached_report_link(browser_page: BrowserPage) -> None:
+    """Restore the actual cached catalogue after a report changed the tab's preferences."""
+    fixture_page, origin, _, _ = browser_page
+    browser = fixture_page.context.browser
+    assert browser is not None
+    with browser.browser_type.launch(
+        channel='chromium', ignore_default_args=['--disable-back-forward-cache']
+    ) as chromium:
+        page = chromium.new_page()
+        page.add_init_script('''window.addEventListener('pageshow', event => {
+            window.restoredFromCache = event.persisted;
+        });''')
+        page.goto(origin + '/?statuses=OK&pr=Mpr&file=Mf')
+        link = page.get_by_role('link', name='Agent C', exact=True)
+        link.click()
+        page.get_by_text('Run Metric Settings', exact=True).click()
+        page.locator('#statuses input[value=fail]').check()
+        expect(page.locator('.selection-note')).to_have_text('1 / 1 selected for metrics')
+        page.evaluate('history.back()')
+        expect(link).to_be_visible()
+        assert page.evaluate('window.restoredFromCache') is True
+        assert parse_qs(urlsplit(page.url).query)['statuses'] == ['OK']
+        link.click()
+        expect(page.locator('.selection-note')).to_have_text('0 / 1 selected for metrics')
+        expect(page.locator('#statuses input[value=fail]')).not_to_be_checked()
+
+
+def test_leaderboard_explicit_defaults(browser_page: BrowserPage) -> None:
+    """Preserve the shareable default selection until Reset."""
+    page, origin, _, _ = browser_page
+    address = origin + '/?statuses=OK%2Cno-op%2Ctimeout&pr=LCpr&file=LCf&sort=score&direction=desc'
+    page.goto(address)
+    expect(page.locator('tr.run-row')).to_have_count(3)
+    query = parse_qs(urlsplit(page.url).query)
+    assert set(query.pop('statuses')[0].split(',')) == {'OK', 'no-op', 'timeout'}
+    assert query == {'pr': ['LCpr'], 'file': ['LCf'], 'sort': ['score'], 'direction': ['desc']}
+    page.locator('#reset').click()
+    expect(page).to_have_url(origin + '/')
+
+
+def test_leaderboard_delayed_warning(browser_page: BrowserPage) -> None:
+    """The search debounce must leave a more recent warning visible."""
+    page, origin, _, _ = browser_page
+    pending: list[Route] = []
+    page.clock.install(time='2026-01-01T00:00:00Z')
+    page.route('**/api/v1/baskets?*', lambda route: pending.append(route), times=1)
+    with page.expect_request('**/api/v1/baskets?*'):
+        page.goto(origin + '/?basket=gone&q=A')
+    page.clock.pause_at('2026-01-01T00:01:00Z')
+    page.locator('#search').fill('Agent')
+    pending[0].continue_()
+    expect(page.locator('#filter-warning')).to_be_visible()
+    page.clock.fast_forward(250)
+    expect(page.locator('#filter-warning')).to_be_visible()
+
+
+def test_leaderboard_copy_confirmation(browser_page: BrowserPage) -> None:
+    """Give each copy its own confirmation interval and clear it on edits."""
+    page, origin, _, _ = browser_page
+    page.context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=origin)
+    page.clock.install(time='2026-01-01T00:00:00Z')
+    page.goto(origin + '/?pr=Mpr')
+    expect(page.locator('tr.run-row')).to_have_count(3)
+    page.clock.pause_at('2026-01-01T00:01:00Z')
+    page.locator('#search-toggle').click()
+    page.locator('#search').fill('Agent')
+    copy = page.locator('#copy-link')
+    copy.click()
+    expect(copy).to_have_text('Copied')
+    page.clock.fast_forward(1250)
+    expect(copy).to_have_text('Copied')
+    page.locator('#pr').select_option('FCpr')
+    expect(copy).to_have_text('Copy link')
+    copy.click()
+    expect(copy).to_have_text('Copied')
+    page.clock.fast_forward(700)
+    expect(copy).to_have_text('Copied')
+    page.clock.fast_forward(1800)
+    expect(copy).to_have_text('Copy link')
+
+
+def test_leaderboard_history(browser_page: BrowserPage) -> None:
+    """Restore the full selection across same-document Back and Forward."""
+    page, origin, _, _ = browser_page
+    page.goto(origin + '/?pr=Mpr')
+    expect(page.locator('tr.run-row')).to_have_count(3)
+    page.goto(page.url + '#content')
+    page.locator('#pinned-only').click()
+    expect(page.locator('#counts')).to_have_text('0 shown / 3 runs')
+    page.go_back()
+    expect(page.locator('#counts')).to_have_text('3 shown / 3 runs')
+    expect(page.locator('#pinned-only')).to_have_attribute('aria-pressed', 'false')
+    page.go_forward()
+    expect(page.locator('#counts')).to_have_text('0 shown / 3 runs')
+    expect(page.locator('#pinned-only')).to_have_attribute('aria-pressed', 'true')
+
+
+def test_leaderboard_invalid_dates(browser_page: BrowserPage) -> None:
+    """Keep the other filters when a date cannot be used."""
+    page, origin, _, _ = browser_page
+    invalid = [
+        '20260930T120000Z',
+        '202609',
+        '2026-09-30T12:00:00',
+        '0000-01-01T00:00:00Z',
+        '2026-02-30T00:00:00Z',
+    ]
+    for value in invalid:
+        page.goto(origin + '/?model=openai%2FBeta+%5Bhigh%5D&to=' + value)
+        expect(page.locator('#filter-warning')).to_be_visible()
+        expect(page.locator('#counts')).to_have_text('1 shown / 3 runs')
+        assert 'to' not in parse_qs(urlsplit(page.url).query)
+
+
+def test_leaderboard_date_precision(browser_page: BrowserPage) -> None:
+    """Keep the API precision for both inclusive and exclusive bounds."""
+    page, origin, _, _ = browser_page
+    instant = '2026-09-30T12:00:00.000001Z'
+    for key, count in [('from', 0), ('to', 3)]:
+        page.goto(origin + '/?' + key + '=' + instant)
+        expect(page.locator('#counts')).to_have_text(f'{count} shown / 3 runs')
+        assert parse_qs(urlsplit(page.url).query)[key] == [instant]
+
+
+def test_leaderboard_zone_change(browser_page: BrowserPage) -> None:
+    """A manually entered instant stays fixed when the system time zone changes."""
+    page, origin, _, _ = browser_page
+    page.context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=origin)
+    session = page.context.new_cdp_session(page)
+    session.send('Emulation.setTimezoneOverride', {'timezoneId': 'UTC'})
+    page.goto(origin)
+    page.locator('#search-toggle').click()
+    page.locator('#date-from').fill('2026-09-30T12:00')
+    expect(page.locator('#counts')).to_have_text('3 shown / 3 runs')
+    session.send('Emulation.setTimezoneOverride', {'timezoneId': 'America/New_York'})
+    page.locator('#copy-link').click()
+    expect(page.locator('#copy-link')).to_have_text('Copied')
+    link = page.evaluate('navigator.clipboard.readText()')
+    assert parse_qs(urlsplit(link).query)['from'] == ['2026-09-30T12:00:00.000Z']
+    page.goto(link)
+    expect(page.locator('#counts')).to_have_text('3 shown / 3 runs')
+
+
+def test_leaderboard_local_year_zero(browser_page: BrowserPage) -> None:
+    """A UTC date outside the local control range remains visible and removable."""
+    page, origin, _, _ = browser_page
+    session = page.context.new_cdp_session(page)
+    session.send('Emulation.setTimezoneOverride', {'timezoneId': 'America/New_York'})
+    instant = '0001-01-01T00:00:00Z'
+    page.goto(origin + '/?to=' + instant)
+    expect(page.locator('#counts')).to_have_text('0 shown / 3 runs')
+    expect(page.locator('#date-to')).to_have_value(instant)
+    assert parse_qs(urlsplit(page.url).query)['to'] == [instant]
+    page.get_by_role('button', name='Clear to').click()
+    expect(page.locator('#counts')).to_have_text('3 shown / 3 runs')
+    expect(page.locator('#date-to')).to_have_attribute('type', 'datetime-local')
+
+
+def test_leaderboard_repeated_hour_edit(browser_page: BrowserPage) -> None:
+    """Keep the second occurrence when editing the end of a fall-back interval."""
+    page, origin, _, _ = browser_page
+    session = page.context.new_cdp_session(page)
+    session.send('Emulation.setTimezoneOverride', {'timezoneId': 'America/New_York'})
+    page.goto(origin + '/?from=2026-11-01T05:45:00Z&to=2026-11-01T06:15:00Z')
+    expect(page.locator('#date-from-offset')).to_have_text('GMT-04:00')
+    expect(page.locator('#date-to-offset')).to_have_text('GMT-05:00')
+    page.locator('#date-to').fill('2026-11-01T01:16')
+    page.wait_for_url(lambda url: parse_qs(urlsplit(url).query).get('to') == ['2026-11-01T06:16:00.000Z'])
+    expect(page.locator('#date-to-offset')).to_have_text('GMT-05:00')
+
+
+def test_leaderboard_skipped_hour(browser_page: BrowserPage) -> None:
+    """Show the actual boundary when the entered local time does not exist."""
+    page, origin, _, _ = browser_page
+    session = page.context.new_cdp_session(page)
+    session.send('Emulation.setTimezoneOverride', {'timezoneId': 'America/New_York'})
+    page.goto(origin + '/?from=2026-03-08T06:30:00Z&to=2026-03-08T07:15:00Z')
+    page.locator('#date-from').fill('2026-03-08T02:30')
+    expect(page.locator('#date-from-warning')).to_be_visible()
+    expect(page.locator('#date-from')).to_have_value('2026-03-08T03:30')
+    page.wait_for_url(lambda url: parse_qs(urlsplit(url).query).get('from') == ['2026-03-08T07:30:00.000Z'])
+
+
+def test_report_metric_selection_survives_reload(browser_page: BrowserPage) -> None:
+    """Report edits and Reset replace the shared selection without adding history entries."""
+    page, origin, _, _ = browser_page
+    page.goto(origin + '/?statuses=OK&pr=Mpr&file=Mf')
+    page.get_by_role('link', name='Agent C', exact=True).click()
+    note = page.locator('.selection-note')
+    expect(note).to_have_text('0 / 1 selected for metrics')
+    run_id = parse_qs(urlsplit(page.url).query)['run_id']
+    history_length = page.evaluate('history.length')
+    page.get_by_text('Run Metric Settings', exact=True).click()
+    page.locator('#statuses input[value=fail]').check()
+    expect(note).to_have_text('1 / 1 selected for metrics')
+    page.locator('#pr').select_option('FCpr')
+    page.locator('#file').select_option('LCf')
+    page.reload()
+    expect(note).to_have_text('1 / 1 selected for metrics')
+    expect(page.locator('#pr')).to_have_value('FCpr')
+    expect(page.locator('#file')).to_have_value('LCf')
+    assert parse_qs(urlsplit(page.url).query)['run_id'] == run_id
+    page.get_by_text('Run Metric Settings', exact=True).click()
+    page.locator('#reset').click()
+    expect(note).to_have_text('0 / 1 selected for metrics')
+    page.reload()
+    expect(note).to_have_text('0 / 1 selected for metrics')
+    query = parse_qs(urlsplit(page.url).query)
+    assert query['run_id'] == run_id
+    assert query['pr'] == ['LCpr'] and query['file'] == ['LCf']
+    assert set(query['statuses'][0].split(',')) == {'OK', 'no-op', 'timeout'}
+    assert page.evaluate('history.length') == history_length
+
+
+def test_report_metric_history(browser_page: BrowserPage) -> None:
+    """Restore report scores and controls together on same-document Back and Forward."""
+    page, origin, _, _ = browser_page
+    page.goto(origin)
+    run_id = page.locator('tr.run-row').filter(has_text='Agent C').get_attribute('data-run-id')
+    assert run_id
+    page.goto(f'{origin}/run?run_id={run_id}&statuses=OK,unknown&pr=Mpr&file=Mf')
+    warning = page.locator('#filter-warning')
+    note = page.locator('.selection-note')
+    fail = page.locator('#statuses input[value=fail]')
+    expect(note).to_have_text('0 / 1 selected for metrics')
+    original = page.url
+    page.goto(original + '#content')
+    page.get_by_text('Run Metric Settings', exact=True).click()
+    page.locator('#pr').select_option('FCpr')
+    page.locator('#file').select_option('LCf')
+    fail.check()
+    expect(note).to_have_text('1 / 1 selected for metrics')
+    expect(warning).to_be_hidden()
+    edited = page.url
+    assert edited.endswith('#content')
+    page.go_back()
+    expect(page).to_have_url(original)
+    expect(note).to_have_text('0 / 1 selected for metrics')
+    expect(fail).not_to_be_checked()
+    expect(warning).to_be_visible()
+    expect(page.locator('#pr')).to_have_value('Mpr')
+    expect(page.locator('#file')).to_have_value('Mf')
+    page.go_forward()
+    expect(page).to_have_url(edited)
+    expect(note).to_have_text('1 / 1 selected for metrics')
+    expect(fail).to_be_checked()
+    expect(warning).to_be_hidden()
+    expect(page.locator('#pr')).to_have_value('FCpr')
+    expect(page.locator('#file')).to_have_value('LCf')
+
+
+def test_leaderboard_middle_click(browser_page: BrowserPage) -> None:
+    """Open a report in a new Chromium tab without inheriting the catalogue's storage."""
+    fixture_page, origin, _, _ = browser_page
+    browser = fixture_page.context.browser
+    assert browser is not None
+    with browser.browser_type.launch(channel='chromium') as chromium:
+        page = chromium.new_page()
+        page.goto(origin + '/?statuses=OK,fail&pr=FCpr&file=Mf')
+        link = page.get_by_role('link', name='Agent C', exact=True)
+        with page.context.expect_page() as opened:
+            link.click(button='middle')
+        report = opened.value
+        expect(report.locator('.task')).to_have_count(1)
+        expect(report.locator('.selection-note')).to_have_text('1 / 1 selected for metrics')
+        expect(report.locator('#pr')).to_have_value('FCpr')
+        expect(report.locator('#file')).to_have_value('Mf')
+        expect(report.locator('#statuses input[value=fail]')).to_be_checked()
+
+
+def test_leaderboard_back_during_search(browser_page: BrowserPage) -> None:
+    """A pending search must not write into the previous history entry."""
+    page, origin, _, _ = browser_page
+    page.clock.install(time='2026-01-01T00:00:00Z')
+    page.goto(origin)
+    expect(page.locator('tr.run-row')).to_have_count(3)
+    page.goto(origin + '/#content')
+    page.locator('#search-toggle').click()
+    page.clock.pause_at('2026-01-01T00:01:00Z')
+    page.locator('#search').fill('Beta')
+    page.go_back()
+    page.clock.fast_forward(500)
+    expect(page).to_have_url(origin + '/')
+    expect(page.locator('#search')).to_have_value('')
+    expect(page.locator('tr.run-row')).to_have_count(3)
+    page.go_forward()
+    expect(page).to_have_url(origin + '/#content')
+    expect(page.locator('#search')).to_have_value('')
+
+
+def test_leaderboard_links_after_failed_refresh(browser_page: BrowserPage) -> None:
+    """Visible rows use current scoring settings even if the catalogue cannot refresh."""
+    page, origin, _, _ = browser_page
+    page.goto(origin + '/?statuses=OK&pr=Mpr&file=Mf')
+    link = page.get_by_role('link', name='Agent C', exact=True)
+    expect(link).to_be_visible()
+    page.route('**/api/v1/baskets?*', lambda route: route.fulfill(status=503, json={}))
+    page.locator('#statuses input[value=fail]').check()
+    expect(page.locator('#error')).to_be_visible()
+    href = link.get_attribute('href')
+    assert href
+    assert parse_qs(urlsplit(href).query)['statuses'] == ['OK,fail']
+    page.locator('tr.run-row').filter(has=link).press('Enter')
+    expect(page.locator('.selection-note')).to_have_text('1 / 1 selected for metrics')
+    expect(page.locator('#statuses input[value=fail]')).to_be_checked()
+
+
+def test_leaderboard_out_of_range_year(browser_page: BrowserPage) -> None:
+    """Invalid manual edits must not leak into requests, the address or the clipboard."""
+    page, origin, _, _ = browser_page
+    page.context.grant_permissions(['clipboard-read', 'clipboard-write'], origin=origin)
+    page.context.new_cdp_session(page).send('Emulation.setTimezoneOverride', {'timezoneId': 'UTC'})
+    page.goto(origin + '/?from=2026-01-01T10:00:00Z')
+    expect(page.locator('tr.run-row')).to_have_count(3)
+    field = page.locator('#date-from')
+    with page.expect_request('**/api/v1/baskets?*') as request:
+        field.fill('20261-01-01T10:00')
+    assert 'from' not in parse_qs(urlsplit(request.value.url).query)
+    expect(page.locator('#date-from-warning')).to_be_visible()
+    expect(page.locator('#error')).to_be_hidden()
+    page.wait_for_url(lambda url: 'from=' not in url)
+    page.locator('#copy-link').click()
+    expect(page.locator('#copy-link')).to_have_text('Copied')
+    link = page.evaluate('navigator.clipboard.readText()')
+    assert 'from' not in parse_qs(urlsplit(link).query)
+    field.fill('2026-01-01T10:00')
+    expect(page.locator('#date-from-warning')).to_be_hidden()
+    page.wait_for_url(lambda url: 'from=' in url)

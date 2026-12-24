@@ -238,11 +238,14 @@ def catalogue(service: ViewerService, query: Query) -> dict:
     """Build the public filtered basket catalogue."""
     order = [h for h in service.order if not service.display[h]['hidden']]
     visible = set(order)
-    all_rows = [
+    visible_rows = [
         _catalogue_row(service, rid, row)
         for rid, row in service.runs.items()
-        if row['marker']['basket_sha256'] in visible and rid not in service.busy_runs()
+        if row['marker']['basket_sha256'] in visible
     ]
+    # A pending replacement temporarily hides the run, but its filter choices still exist.
+    busy = service.busy_runs()
+    all_rows = [row for row in visible_rows if row['run_id'] not in busy]
     selected = [row for row in all_rows if query.accepts(row)]
     items = []
     for basket_hash in order:
@@ -261,7 +264,7 @@ def catalogue(service: ViewerService, query: Query) -> dict:
             }
         )
     options = {
-        'user': sorted({r['user'] for r in all_rows}),
+        'user': sorted({r['user'] for r in visible_rows}),
         'basket': [
             {
                 'hash': h,
@@ -273,7 +276,7 @@ def catalogue(service: ViewerService, query: Query) -> dict:
         ],
     }
     for group in ('model', 'effort', 'setup'):
-        options[group] = sorted({t for r in all_rows for t in r['tag_groups'].get(group, [])})
+        options[group] = sorted({t for r in visible_rows for t in r['tag_groups'].get(group, [])})
     return {
         **query.page(items),
         'filter_options': options,

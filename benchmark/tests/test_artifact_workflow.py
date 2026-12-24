@@ -13,6 +13,7 @@ import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import NoReturn
 
 import pytest
@@ -443,7 +444,9 @@ def _crash(root: Path, boundary: str) -> tuple[Path, CrashNotice]:
     environment = os.environ.copy()
     environment['PRSIM_CRASH_NATIVE'] = 'hold-native-process-for-crash-test'
     paused = root / 'paused.json'
-    with (root / 'driver.log').open('wb') as log:
+    # SIGKILL skips the driver's cleanup, so the parent owns its temporary files.
+    with TemporaryDirectory(dir=root) as temporary, (root / 'driver.log').open('wb') as log:
+        environment['TMPDIR'] = temporary
         process = subprocess.Popen(
             [sys.executable, str(driver), str(root), boundary],
             cwd=Path(__file__).parents[1],
@@ -462,9 +465,12 @@ def _crash(root: Path, boundary: str) -> tuple[Path, CrashNotice]:
             assert paused.is_file(), (root / 'driver.log').read_text(encoding='utf-8')
             notice = CrashNotice.model_validate(read_json(paused))
             assert notice.boundary == boundary and notice.pid == process.pid
+            (projection,) = Path(temporary).glob('benchmark-python-bin-*')
+            assert (projection / 'bin-1').is_dir()
         finally:
             _kill_owned(process, [] if notice is None else notice.descendants)
         assert process.returncode == -signal.SIGKILL
+    assert not projection.exists()
     assert notice is not None
     return Path(notice.run_directory), notice
 
