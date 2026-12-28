@@ -17,6 +17,7 @@ from benchmark.presentation.report import read_report
 from benchmark.presentation.visualize import visualize
 from benchmark.pricing.operations import reprice
 from benchmark.publication.publish import publish
+from benchmark.runtime.preflight import preflight
 from benchmark.runtime.runner import run
 from dotenv import load_dotenv
 
@@ -40,6 +41,9 @@ def parser() -> argparse.ArgumentParser:
 
     result = SafeParser(description='Benchmark frozen Git coding tasks with OpenCode.')
     commands = result.add_subparsers(dest='command', required=True)
+    check = commands.add_parser('preflight')
+    check.add_argument('--config', type=Path, default=env('CONFIG') or 'config.yaml')
+    check.add_argument('--dataset', type=Path, default=env('DATASET') or 'basket.json')
     launch = commands.add_parser('run')
     launch.add_argument('--config', type=Path, default=env('CONFIG') or 'config.yaml')
     launch.add_argument('--dataset', type=Path, default=env('DATASET') or 'basket.json')
@@ -78,7 +82,7 @@ def parser() -> argparse.ArgumentParser:
     upload.add_argument('--token-env', default=env('TOKEN_ENV'))
     upload.add_argument('--token-prompt', choices=('0', '1'), default=env('TOKEN_PROMPT') or '0')
     upload.add_argument('--progress', choices=('auto', 'plain', 'off'), default=env('PROGRESS') or 'auto')
-    for sub in (launch, price, score, auth, history, view, upload):
+    for sub in (check, launch, price, score, auth, history, view, upload):
         sub.add_argument(
             '--log-level', choices=('DEBUG', 'INFO', 'WARNING', 'ERROR'), default=env('LOG_LEVEL') or 'INFO'
         )
@@ -125,6 +129,9 @@ def _view(args: argparse.Namespace) -> int:
 
 def dispatch(args: argparse.Namespace) -> int:
     """Dispatch an operation after common argument validation."""
+    if args.command == 'preflight':
+        preflight(load_config(args.config), args.dataset)
+        return 0
     if args.command == 'run':
         return _launch(args)
     if args.command == 'reprice':
@@ -188,7 +195,7 @@ def main() -> int:
                 'unsupported_parameter',
                 'Unsupported Make parameter: task selectors and literal credentials/owner are forbidden.',
             )
-        required = ('CONFIG', 'DATASET') if args.command == 'run' else ('CONFIG',) if args.command == 'auth' else ()
+        required = ('CONFIG', 'DATASET') if args.command in ('run', 'preflight') else ('CONFIG',) if args.command == 'auth' else ()
         for name in required:
             if 'PRSIM_BM_' + name in os.environ and not os.environ['PRSIM_BM_' + name].strip():
                 raise BenchmarkError('invalid_arguments', f'{name} must not be empty.')
