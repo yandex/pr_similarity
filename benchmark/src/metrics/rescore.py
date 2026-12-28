@@ -11,7 +11,7 @@ from benchmark.models.scoring import Diagnostic
 from benchmark.models.triplets import TripletIndex
 from benchmark.persistence.artifact_refs import read_reference, reference
 from benchmark.persistence.layout import artifact_path
-from benchmark.persistence.run_store import RunStore
+from benchmark.persistence.run_store import RunStore, native_not_started
 from benchmark.persistence.storage import run_lock
 from benchmark.persistence.triplets import read_triplets
 from benchmark.runtime.commands import Command
@@ -27,7 +27,7 @@ def _score_current(store: RunStore) -> list[ScoreItem]:
             continue
         assert selected.attempt is not None
         native = read_reference(store.directory, selected.seal, Seal)
-        if row.execution.status == 'not_started':
+        if native_not_started(native):
             # An earlier rescore could have selected a score for setup changes alone.
             if row.scoring.status == 'available':
                 items.append(ScoreItem(task_id=row.id, attempt_id=selected.attempt.id, scoring=native.task.scoring))

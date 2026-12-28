@@ -11,8 +11,6 @@ from benchmark.execution.opencode import Invocation
 from benchmark.execution.process import ProcessResult
 from benchmark.execution.setup_cache import archive_digest
 from benchmark.metrics import rescore
-from benchmark.models.evidence import ScoreItem
-from benchmark.persistence.run_store import RunStore
 from benchmark.persistence.storage import read_json
 from benchmark.presentation.report import read_report
 from benchmark.runtime import attempt, coordinator
@@ -69,15 +67,7 @@ def test_setup_failure_retries_without_scoring(tmp_path: Path, monkeypatch: pyte
         assert (seal.parent / 'capture-error.json').exists() == (case == 'binary')
     if case == 'miss':
         # Reproduce an older rescore that ignored the missing agent execution.
-        score_current = rescore._score_current
-
-        def legacy(store: RunStore) -> list[ScoreItem]:
-            snapshot = store.snapshot()
-            snapshot.tasks[0].execution.status = 'completed'
-            with patch.object(store, 'snapshot', return_value=snapshot):
-                return score_current(store)
-
-        with patch.object(rescore, '_score_current', legacy):
+        with patch.object(rescore, 'native_not_started', return_value=False):
             assert rescore.rescore(directory) == 0
         assert read_report(directory).tasks[0].scoring.status == 'available'
     assert rescore.rescore(directory) == 0

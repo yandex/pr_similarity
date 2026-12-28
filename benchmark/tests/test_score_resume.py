@@ -9,11 +9,13 @@ import pytest
 import yaml
 from benchmark.config import load_config
 from benchmark.errors import BenchmarkError
-from benchmark.execution.opencode import EventTracker
+from benchmark.execution.opencode import EventTracker, Invocation
 from benchmark.execution.provisioning import Runtime
+from benchmark.execution.sandbox import Sandbox
 from benchmark.json_types import JsonObject
 from benchmark.models import Report, State
-from benchmark.models.evidence import OperationSelection, Seal
+from benchmark.models.evidence import OperationResult, OperationSelection, Seal
+from benchmark.models.runtime import SandboxReceipt
 from benchmark.models.triplets import TripletIndex
 from benchmark.persistence.artifact_refs import read_reference
 from benchmark.persistence.run_store import RunStore
@@ -246,6 +248,68 @@ def test_quota_host_recovery_keeps_native_retry_and_immutable_facts(
         assert not stop.is_set()
         assert store.state.tasks[0].attempt == selected.attempt
     assert all((directory / name).read_bytes() == value for name, value in frozen.items())
+
+
+@pytest.mark.parametrize('execution', ['not_started', 'cancelled'])
+def test_crash_after_seal_resumes_interrupted_work(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, execution: str
+) -> None:
+    """Only a cancellation after launch requires a recovered score before a fresh attempt."""
+
+    stop = Stop()
+    accept_event = EventTracker.accept_event
+
+    def cancel_after_event(tracker: EventTracker, value: JsonObject) -> None:
+        accept_event(tracker, value)
+        stop.set()
+
+    def failed_setup(*args: object, **kwargs: object) -> NoReturn:
+        raise BenchmarkError('setup_failed', 'Synthetic setup failure.')
+
+    def crash_before_score(self: executor._Attempt) -> NoReturn:
+        raise OSError('Synthetic crash after seal.')
+
+    with monkeypatch.context() as local:
+        if execution == 'cancelled':
+            local.setattr('test_operation_workflows.Stop', lambda: stop)
+            local.setattr(EventTracker, 'accept_event', cancel_after_event)
+        else:
+            local.setattr(Invocation, 'setup', failed_setup)
+        local.setattr(executor._Attempt, 'score', crash_before_score)
+        with pytest.raises(OSError, match='Synthetic crash'):
+            stopped_run(tmp_path, local)
+    directory = tmp_path / 'run'
+    seal_path = next(directory.glob('tasks/*/attempts/001/seal.json'))
+    frozen = seal_path.read_bytes()
+    seal = Seal.model_validate_json(frozen)
+    assert seal.task.execution.status == execution and seal.task.artifacts.triplets_manifest is not None
+    assert (seal.native_timing.started_at is not None) == (execution == 'cancelled')
+    provision_fixture(monkeypatch)
+    sandbox = SandboxReceipt(backend='fixture', version='fixture', binary_sha256='c' * 64, network='host')
+    monkeypatch.setattr(coordinator, 'resolve_bubblewrap', lambda *args, **kwargs: Path('stub'))
+    monkeypatch.setattr(Sandbox, 'preflight', lambda *args, **kwargs: sandbox)
+    code, _ = coordinator.run(
+        load_config(tmp_path / 'config.yaml'),
+        tmp_path / 'basket.json',
+        resume=directory,
+        attempt_function=fake_attempt(['success']),
+        progress='off',
+    )
+    assert code == 0
+    selected = RunStore.open(directory).state.tasks[0]
+    assert selected.attempt is not None and selected.attempt.sequence == 2 and selected.attempt.retry_index == 0
+    (previous,) = selected.history
+    assert previous.seal is not None and previous.outcome is None
+    if execution == 'cancelled':
+        assert previous.scoring is not None
+        (score,) = read_reference(directory, previous.scoring.result, OperationResult).tasks or []
+        assert score.attempt_id == previous.attempt.id and score.scoring.status == 'available'
+    else:
+        assert previous.scoring is None
+    assert previous.interruption is not None
+    assert read_json(directory / previous.interruption.path)['missing'] == ['outcome']
+    assert seal_path.read_bytes() == frozen
+    assert create_archive(directory, tmp_path / 'recovered.tar.gz').manifest.complete
 
 
 @pytest.mark.parametrize('score_fails', [False, True])

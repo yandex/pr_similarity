@@ -355,11 +355,13 @@ class _Attempt:
         started = utc_now()
         try:
             result, self.tracker = self.invocation.run(self.prompt, self.stop)
+            if result.status == 'cancelled':
+                self.row.processing_status = 'interrupted'
+                if not self.invocation.agent_started:
+                    return
             self.row.execution = ReportTaskExecution(
                 status=result.status, exit_code=result.exit_code, duration_seconds=result.duration_seconds
             )
-            if result.status == 'cancelled':
-                self.row.processing_status = 'interrupted'
             self.native_timing.duration_seconds = result.duration_seconds if self.invocation.agent_started else None
         finally:
             self.opencode_started = self.invocation.agent_started
