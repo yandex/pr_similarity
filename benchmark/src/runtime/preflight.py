@@ -1,23 +1,34 @@
 """Check before-only source and setup without provisioning an agent or opening credentials."""
 
 import shutil
+import signal
 import threading
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory, mkdtemp
 
 from benchmark.config import RunConfig
 from benchmark.errors import BenchmarkError
+from benchmark.execution.bin_projection import BinProjection
 from benchmark.execution.bubblewrap import resolve_bubblewrap
+from benchmark.execution.cancellation import check_cancelled
 from benchmark.execution.process import run_process
 from benchmark.execution.python_runtime import PythonRuntime, prepare_python
 from benchmark.execution.sandbox import Sandbox
-from benchmark.execution.setup_cache import archive_digest, cache_entry, verified_archive
-from benchmark.local_resources import read_local_resource
+from benchmark.execution.setup_cache import archive_digest, archive_name, cache_entry, verified_archive
 from benchmark.models.basket import BasketRecord
-from benchmark.persistence.storage import bytes_sha256, file_lock
+from benchmark.persistence.storage import file_lock
+from benchmark.runtime.lifecycle import Stop
 from benchmark.validation.basket import load_basket
 from benchmark.vcs.git import GitCache
-from benchmark.vcs.workspace import capture_changes, prepare_workspace
+from benchmark.vcs.workspace import has_changes, prepare_workspace
+
+
+def _label(row: BasketRecord) -> str:
+    """Keep concurrent messages identifiable and escape control characters in paths."""
+    return f'{row.revisions.before[:12]} {row.workspace!a}'
 
 
 def _check(
@@ -28,41 +39,51 @@ def _check(
     bwrap: Path,
     root: Path,
     archive: Path | None = None,
+    *,
+    save: bool = False,
 ) -> None:
     """Make one private checkout and run only the declared setup in it."""
+    cancel = git.stop or threading.Event()
     workspace = prepare_workspace(git, row.revisions.before, root / 'source', row.workspace)
-    sandbox = Sandbox(
-        str(bwrap), workspace.root, workspace.cwd, root / 'home', root / 'runtime', Path('/usr/bin/true'), python
-    )
-    sandbox.preflight()
+    sandbox = Sandbox(str(bwrap), workspace.root, workspace.cwd, root / 'home', root / 'runtime', None, python)
+    sandbox.preflight(cancel=cancel)
     agent = config.data.agent
-    sandbox.prepare_python(bindings=agent.env)
-    if agent.setup is None:
-        return
-    script = read_local_resource(Path(agent.setup.script))
-    setup = config.identity().setup
-    if setup is None or bytes_sha256(script) != setup.sha256:
-        raise BenchmarkError('resource_changed', 'Setup changed after configuration was loaded.')
-    (sandbox.runtime_files / 'setup.sh').write_bytes(script)
-    if agent.env.get('PRSIM_SETUP_CACHE') == '1' and archive is None:
-        (sandbox.runtime_files / 'save-setup').touch()
-    result = run_process(
-        sandbox.command(['/bin/bash', '/benchmark-runtime/setup.sh'], setup_archive=archive),
-        env=sandbox.environment(agent.env),
-        cwd=workspace.root,
-        timeout=agent.setup.timeout_seconds,
-        grace=config.data.shutdown.grace_seconds,
-        cancel=threading.Event(),
-        log=root / 'setup.log',
-    )
-    if result.status != 'completed':
+    log = root / 'setup.log'
+    try:
+        sandbox.prepare_python(bindings=agent.env, cancel=cancel)
+        if agent.setup is None:
+            return
+        (sandbox.runtime_files / 'setup.sh').write_bytes(config.read_setup())
+        if save:
+            (sandbox.runtime_files / 'save-setup').touch()
+        result = run_process(
+            sandbox.command(['/bin/bash', '/benchmark-runtime/setup.sh'], setup_archive=archive),
+            env=sandbox.environment(agent.env),
+            cwd=workspace.root,
+            timeout=agent.setup.timeout_seconds,
+            grace=config.data.shutdown.grace_seconds,
+            cancel=cancel,
+            log=log,
+        )
+        check_cancelled(cancel)
+        if result.status != 'completed':
+            raise BenchmarkError('setup_failed', f'Setup {result.status}.', exit_code=1)
+        sandbox.check_python(bindings=agent.env, cancel=cancel)
+    except (BenchmarkError, ValueError) as error:
+        if isinstance(error, BenchmarkError) and error.code not in ('setup_failed', 'python_preflight_failed'):
+            raise
         logs = Path(mkdtemp(prefix='preflight-', dir=config.data.provisioning.cache_dir))
-        shutil.copyfile(root / 'setup.log', logs / 'setup.log')
-        raise BenchmarkError('setup_failed', f'Setup {result.status}. See {logs / "setup.log"}.', exit_code=1)
-    print(f'  Setup completed in {result.duration_seconds:.2f} s.', flush=True)
-    sandbox.check_python(bindings=agent.env)
-    if capture_changes(workspace, []).diff:
+        sandbox.save_python_logs(logs)
+        if log.is_file():
+            shutil.copyfile(log, logs / log.name)
+        if isinstance(error, BenchmarkError):
+            raise BenchmarkError(error.code, f'{error.message} See {logs}.', exit_code=error.exit_code) from error
+        raise BenchmarkError(
+            'python_preflight_failed', f'Invalid Python probe output. See {logs}.', exit_code=1
+        ) from error
+    if has_changes(workspace):
         raise BenchmarkError('setup_changed_source', 'Setup left changes in the source diff.', exit_code=1)
+    print(f'  {_label(row)} Setup completed in {result.duration_seconds:.2f} s.', flush=True)
 
 
 def _prepare(config: RunConfig, row: BasketRecord, git: GitCache, python: PythonRuntime, bwrap: Path) -> None:
@@ -74,45 +95,55 @@ def _prepare(config: RunConfig, row: BasketRecord, git: GitCache, python: Python
             _check(config, row, git, python, bwrap, root)
             return
         entry.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with file_lock(entry.with_suffix('.lock'), wait_forever=True):
-            existing = verified_archive(entry)
+        with file_lock(entry.with_suffix('.lock'), wait_forever=True, cancel=git.stop):
+            existing = verified_archive(entry, config)
             if existing is not None:
                 _check(config, row, git, python, bwrap, root, existing)
-                print('  Verified cached setup.')
+                print(f'  {_label(row)} Verified cached setup.', flush=True)
                 return
-            _check(config, row, git, python, bwrap, root)
-            archive = root / 'home/setup.tar.gz'
+            _check(config, row, git, python, bwrap, root, save=True)
+            archive = root / 'home' / archive_name(config)
             digest = archive_digest(archive)
             with TemporaryDirectory(prefix='benchmark-restore-') as other:
                 _check(config, row, git, python, bwrap, Path(other), archive)
+            check_cancelled(git.stop)
             with TemporaryDirectory(dir=entry.parent) as stage:
-                saved = Path(stage) / 'setup.tar.gz'
+                saved = Path(stage) / archive.name
                 shutil.copyfile(archive, saved)
                 if archive_digest(saved) != digest:
                     raise BenchmarkError('setup_cache_corrupt', 'Setup archive changed during publication.')
                 (Path(stage) / 'sha256').write_text(f'{entry.name} {digest}')
+                check_cancelled(git.stop)
                 Path(stage).rename(entry)
-            print('  Built and verified setup in a second workspace.')
+            print(f'  {_label(row)} Built and verified setup in a second workspace.', flush=True)
 
 
-def preflight(config: RunConfig, dataset: Path) -> None:
-    """Check each distinct before revision and working directory once."""
-    rows = load_basket(dataset).rows
-    unique = {
-        (row.source.fetch_url, row.revisions.before, row.revisions.before_tree, row.workspace): row for row in rows
-    }
-    cache = Path(config.data.provisioning.cache_dir)
+def _run(config: RunConfig, dataset: Path, stop: Stop) -> int:
+    """Share one Python projection and stop all pending checks on the first failure."""
+    groups: dict[tuple[str, str, str, str], list[BasketRecord]] = {}
+    for row in load_basket(dataset).rows:
+        key = (row.source.fetch_url, row.revisions.before, row.revisions.before_tree, row.workspace)
+        groups.setdefault(key, []).append(row)
     settings = config.data
+    cache = Path(settings.provisioning.cache_dir)
     bwrap = resolve_bubblewrap(
         settings.sandbox.executable,
         cache,
         auto_install=settings.sandbox.auto_install,
         timeout=settings.provisioning.download_timeout_seconds,
+        cancel=stop,
     )
-    python = prepare_python(cache)
-    with python.bins:
-        for index, row in enumerate(unique.values(), 1):
-            print(f'[{index}/{len(unique)}] Checking {row.revisions.before[:12]}', flush=True)
+    python = replace(prepare_python(cache, cancel=stop), bins=BinProjection(cancel=stop))
+
+    def check(item: tuple[int, list[BasketRecord]]) -> None:
+        """Combine delivery hints without modifying the frozen task records."""
+        if stop.is_set():
+            return
+        index, rows = item
+        row = rows[0]
+        before = row.revisions.before
+        try:
+            print(f'[{index}/{len(groups)}] Checking {_label(row)}', flush=True)
             git = GitCache(
                 cache / 'git',
                 row.source.fetch_url,
@@ -120,9 +151,41 @@ def preflight(config: RunConfig, dataset: Path) -> None:
                 initial_depth=settings.git.initial_depth,
                 max_depth=settings.git.max_depth,
                 max_transfer_bytes=settings.git.max_transfer_bytes,
+                stop=stop,
             )
-            git.ensure([row.revisions.before], fetch_refs=row.source.fetch_refs)
-            if git.run('rev-parse', row.revisions.before + '^{tree}').decode().strip() != row.revisions.before_tree:
+            refs = list(dict.fromkeys(ref for task in rows for ref in task.source.fetch_refs))
+            git.ensure([before], fetch_refs=refs)
+            if git.run('rev-parse', before + '^{tree}').decode().strip() != row.revisions.before_tree:
                 raise BenchmarkError('reference_mismatch', 'Before tree differs from the frozen basket.')
             _prepare(config, row, git, python, bwrap)
-    print(f'Preflight passed. Workspaces checked: {len(unique)}. No model calls.')
+        except BenchmarkError as error:
+            # Do not let a sibling's cancellation hide the failure that triggered it.
+            if error.code == 'operation_cancelled' and stop.is_set():
+                return
+            stop.set()
+            raise BenchmarkError(error.code, f'{_label(row)} {error.message}', exit_code=error.exit_code) from error
+        except BaseException:
+            stop.set()
+            raise
+
+    with python.bins, ThreadPoolExecutor(max_workers=settings.workers) as pool:
+        list(pool.map(check, enumerate(groups.values(), 1)))
+    return len(groups)
+
+
+def preflight(config: RunConfig, dataset: Path) -> None:
+    """Check each distinct before revision and working directory once."""
+    stop = Stop()
+    with ExitStack() as cleanup:
+        if threading.current_thread() is threading.main_thread():
+            for number in (signal.SIGINT, signal.SIGTERM):
+                previous = signal.signal(number, stop.signal)
+                cleanup.callback(signal.signal, number, previous)
+        try:
+            count = _run(config, dataset, stop)
+        except BenchmarkError as error:
+            if error.code != 'operation_cancelled' or stop.signal_number is None:
+                raise
+    if stop.signal_number is not None:
+        raise BenchmarkError('operation_cancelled', 'Preflight interrupted.', exit_code=128 + stop.signal_number)
+    print(f'Preflight passed. Workspaces checked: {count}. No model calls.')

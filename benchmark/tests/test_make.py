@@ -80,6 +80,10 @@ def test_make_paths_are_data_and_cannot_execute_shell(tmp_path: Path) -> None:
 
 def test_make_required_arguments_and_boolean_validation() -> None:
     """Verify make required arguments and boolean validation."""
+    result = invoke('preflight', 'WORKERS=invalid')
+    assert result.returncode != 0 and 'Invalid arguments' in result.stderr
+    result = invoke('preflight', 'DATASET=')
+    assert 'DATASET must not be empty' in result.stderr
     result = invoke('run', 'CONFIG=')
     assert 'CONFIG must not be empty' in result.stderr
     result = invoke('rescore', 'RUN=')

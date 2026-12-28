@@ -46,7 +46,7 @@ test:
 
 smoke:
 	@test -x "$${PRSIM_BM_VENV_PYTHON}" || { printf '%s\n' 'Run make setup first'; exit 2; }
-	@"$${PRSIM_BM_VENV_PYTHON}" -m pytest tests/test_bin_projection.py tests/test_package.py tests/test_config.py tests/test_agent_input.py tests/test_run_store.py tests/test_storage.py tests/test_basket.py::test_frozen_basket_without_golden_diff tests/test_workspace.py::test_source_contains_only_before_with_fresh_root tests/test_workspace.py::test_capture_tracked_untracked_empty_and_ignore tests/test_workspace.py::test_excluded_reference_stays_missed tests/test_scoring.py tests/test_metric_preflight.py tests/test_provisioning.py tests/test_auth.py tests/test_process.py tests/test_opencode.py tests/test_native_errors.py tests/test_quota_stop.py tests/test_sandbox.py tests/test_python_runtime.py tests/test_python_lifecycle.py tests/test_runner.py tests/test_rescore.py tests/test_make.py tests/test_telemetry.py tests/test_pricing.py tests/test_repricing.py tests/test_commands.py tests/test_progress.py tests/test_history.py tests/test_pandas_example.py tests/test_preflight.py tests/test_archive.py tests/test_publish.py tests/test_publication_progress.py tests/test_visualize.py tests/test_visualize_data.py tests/test_score_process.py tests/test_score_resume.py
+	@"$${PRSIM_BM_VENV_PYTHON}" -m pytest tests/test_bin_projection.py tests/test_package.py tests/test_config.py tests/test_agent_input.py tests/test_run_store.py tests/test_storage.py tests/test_basket.py::test_frozen_basket_without_golden_diff tests/test_workspace.py::test_source_contains_only_before_with_fresh_root tests/test_workspace.py::test_capture_tracked_untracked_empty_and_ignore tests/test_workspace.py::test_excluded_reference_stays_missed tests/test_scoring.py tests/test_metric_preflight.py tests/test_provisioning.py tests/test_auth.py tests/test_process.py tests/test_opencode.py tests/test_native_errors.py tests/test_quota_stop.py tests/test_sandbox.py tests/test_python_runtime.py tests/test_python_lifecycle.py tests/test_runner.py tests/test_rescore.py tests/test_make.py tests/test_telemetry.py tests/test_pricing.py tests/test_repricing.py tests/test_commands.py tests/test_progress.py tests/test_history.py tests/test_pandas_example.py tests/test_preflight.py tests/test_setup_cache.py tests/test_git_batch.py tests/test_archive.py tests/test_publish.py tests/test_publication_progress.py tests/test_visualize.py tests/test_visualize_data.py tests/test_score_process.py tests/test_score_resume.py
 
 CONFIG ?= examples/full.yaml
 DATASET ?= basket.json
@@ -135,7 +135,7 @@ help:
 	  '  OUTPUT=<path>     Parent directory for named runs (default: ./output)' \
 	  '  RESUME=<run-dir>  Continue an existing run; do not combine with OUTPUT' \
 	  '  RUN=<run-dir>     Saved run for report operations' \
-	  '  WORKERS=<number>  Override worker count on run/resume' \
+	  '  WORKERS=<number>  Override worker count on preflight, run or resume' \
 	  '  LOG_LEVEL=INFO    Console level: DEBUG/INFO/WARNING/ERROR; warnings stay visible' \
 	  '  PROGRESS=auto     Run task rows or publish elapsed feedback; plain/off accepted' \
 	  '  YAML tags         Setup labels; top-level tags: [] preserves order and duplicates' \

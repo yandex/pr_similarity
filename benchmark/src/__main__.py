@@ -42,32 +42,32 @@ def parser() -> argparse.ArgumentParser:
     result = SafeParser(description='Benchmark frozen Git coding tasks with OpenCode.')
     commands = result.add_subparsers(dest='command', required=True)
     check = commands.add_parser('preflight')
-    check.add_argument('--config', type=Path, default=env('CONFIG') or 'config.yaml')
-    check.add_argument('--dataset', type=Path, default=env('DATASET') or 'basket.json')
     launch = commands.add_parser('run')
-    launch.add_argument('--config', type=Path, default=env('CONFIG') or 'config.yaml')
-    launch.add_argument('--dataset', type=Path, default=env('DATASET') or 'basket.json')
+    price = commands.add_parser('reprice')
+    score = commands.add_parser('rescore')
+    auth = commands.add_parser('auth')
+    history = commands.add_parser('history')
+    view = commands.add_parser('visualize')
+    upload = commands.add_parser('publish')
+
+    for sub in (check, launch, auth):
+        sub.add_argument('--config', type=Path, default=env('CONFIG') or 'config.yaml')
+    for sub in (check, launch):
+        sub.add_argument('--dataset', type=Path, default=env('DATASET') or 'basket.json')
+        sub.add_argument('--workers', type=int, default=env('WORKERS'))
+    for sub in (price, score, view, upload):
+        sub.add_argument('--run', type=Path, default=env('RUN'))
+    for sub in (launch, price):
+        sub.add_argument('--pricing', type=Path, default=env('PRICING'))
+    for sub in (launch, upload):
+        sub.add_argument('--progress', choices=('auto', 'plain', 'off'), default=env('PROGRESS') or 'auto')
+
     launch.add_argument('--output', type=Path, default=env('OUTPUT'))
     launch.add_argument('--resume', type=Path, default=env('RESUME'))
-    launch.add_argument('--workers', type=int, default=env('WORKERS'))
     launch.add_argument('--reprice', choices=('0', '1'), default=env('REPRICE') or '0')
-    launch.add_argument('--pricing', type=Path, default=env('PRICING'))
-    launch.add_argument('--progress', choices=('auto', 'plain', 'off'), default=env('PROGRESS') or 'auto')
-    price = commands.add_parser('reprice')
-    price.add_argument('--run', type=Path, default=env('RUN'))
-    price.add_argument('--pricing', type=Path, default=env('PRICING'))
-    score = commands.add_parser('rescore')
-    score.add_argument('--run', type=Path, default=env('RUN'))
-    auth = commands.add_parser('auth')
-    auth.add_argument('--config', type=Path, default=env('CONFIG') or 'config.yaml')
     auth.add_argument('--flow', choices=('headless', 'browser'), default=env('AUTH_FLOW') or 'headless')
-    history = commands.add_parser('history')
     history.add_argument('--output', type=Path, default=env('OUTPUT') or './output')
-    view = commands.add_parser('visualize')
-    view.add_argument('--run', type=Path, default=env('RUN'))
     view.add_argument('--open-browser', choices=('0', '1'), default=env('OPEN_BROWSER') or '0')
-    upload = commands.add_parser('publish')
-    upload.add_argument('--run', type=Path, default=env('RUN'))
     upload.add_argument('--url', default=env('URL'))
     upload.add_argument('--dry-run', choices=('0', '1'), default=env('DRY_RUN') or '0')
     upload.add_argument('--overwrite', choices=('0', '1'), default=env('OVERWRITE') or '0')
@@ -81,7 +81,6 @@ def parser() -> argparse.ArgumentParser:
     upload.add_argument('--token-file', type=Path, default=env('TOKEN_FILE'))
     upload.add_argument('--token-env', default=env('TOKEN_ENV'))
     upload.add_argument('--token-prompt', choices=('0', '1'), default=env('TOKEN_PROMPT') or '0')
-    upload.add_argument('--progress', choices=('auto', 'plain', 'off'), default=env('PROGRESS') or 'auto')
     for sub in (check, launch, price, score, auth, history, view, upload):
         sub.add_argument(
             '--log-level', choices=('DEBUG', 'INFO', 'WARNING', 'ERROR'), default=env('LOG_LEVEL') or 'INFO'
@@ -130,7 +129,7 @@ def _view(args: argparse.Namespace) -> int:
 def dispatch(args: argparse.Namespace) -> int:
     """Dispatch an operation after common argument validation."""
     if args.command == 'preflight':
-        preflight(load_config(args.config), args.dataset)
+        preflight(load_config(args.config, workers=args.workers), args.dataset)
         return 0
     if args.command == 'run':
         return _launch(args)

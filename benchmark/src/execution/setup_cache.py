@@ -10,11 +10,18 @@ from benchmark.execution.python_runtime import PythonRuntime
 from benchmark.models.basket import BasketRecord
 from benchmark.persistence.storage import sha256
 
+_ARCHIVES = {'1': 'setup.tar.gz', 'zstd': 'setup.tar.zst'}
+
+
+def archive_name(config: RunConfig) -> str:
+    """Keep the original gzip contract for setups that opt in with '1'."""
+    return _ARCHIVES[config.data.agent.env['PRSIM_SETUP_CACHE']]
+
 
 def cache_entry(config: RunConfig, row: BasketRecord, python: PythonRuntime | None) -> Path | None:
     """Bind reusable files to the exact source, setup and base interpreter."""
     agent = config.data.agent
-    if not agent.setup or agent.env.get('PRSIM_SETUP_CACHE') != '1':
+    if not agent.setup or agent.env.get('PRSIM_SETUP_CACHE') not in _ARCHIVES:
         return None
     if python is None:
         raise BenchmarkError('python_runtime_missing', 'Setup caching requires a measured Python runtime.')
@@ -43,11 +50,10 @@ def archive_digest(path: Path) -> str:
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def verified_archive(entry: Path | None) -> Path | None:
+def verified_archive(entry: Path | None, config: RunConfig) -> Path | None:
     """A missing entry allows a cold setup. Damaged entries require explicit removal."""
     if entry is None or not (entry.exists() or entry.is_symlink()):
         return None
-    archive = entry / 'setup.tar.gz'
     receipt = entry / 'sha256'
     failed = BenchmarkError(
         'setup_cache_corrupt',
@@ -56,10 +62,13 @@ def verified_archive(entry: Path | None) -> Path | None:
     if entry.is_symlink() or not entry.is_dir() or receipt.is_symlink() or not receipt.is_file():
         raise failed
     try:
+        (archive,) = (path for path in entry.iterdir() if path.name in _ARCHIVES.values())
+        if archive.name != archive_name(config):
+            raise ValueError('Setup archive format mismatch.')
         expected = f'{entry.name} {archive_digest(archive)}'.encode()
         with receipt.open('rb') as stream:
             valid = stream.read(len(expected) + 1) == expected
-    except (OSError, BenchmarkError) as error:
+    except (OSError, ValueError, BenchmarkError) as error:
         raise failed from error
     if not valid:
         raise failed

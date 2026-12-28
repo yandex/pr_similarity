@@ -29,5 +29,6 @@ agent:
     max_retries: 1
     categories: []
   env:
-    PRSIM_SETUP_CACHE: '1'  # Remove to always build from scratch.
+    PRSIM_SETUP_CACHE: '1'  # '1' for gzip, 'zstd' for zstd, '0' to build from scratch.
+    PYTHONSAFEPATH: '1'  # Keep source subdirectories from shadowing the standard library.
   credentials: {}

@@ -224,7 +224,9 @@ See [quota-stop and task states](docs/reference.md#resume-retries-progress-and-l
 <details>
 <summary>Workers, Git-cache waits and saved evidence</summary>
 
-Set `workers` in YAML for normal concurrency, or pass `WORKERS=5` to override it.
+Set `workers` in YAML for normal concurrency, or pass `WORKERS=5` to override it
+for one `make preflight`, `make run` or resume. [Preflight](docs/local-pandas.md)
+can build independent workspaces in parallel before you sign in.
 Workers have separate task snapshots, setup processes and OpenCode HOME, but
 share host resources and provider quotas. Tasks using the same repository wait
 for its Git-cache lock until it is available or you cancel with Ctrl+C. Waiting
