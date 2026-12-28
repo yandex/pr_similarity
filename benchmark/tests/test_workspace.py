@@ -5,6 +5,7 @@ import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 from benchmark.errors import BenchmarkError
@@ -12,8 +13,8 @@ from benchmark.models.basket import BasketRecord, ChangedFile
 from benchmark.persistence.storage import read_json, write_json
 from benchmark.persistence.triplets import load_triplets, save_triplets
 from benchmark.validation.triplet_paths import triplet_path
-from benchmark.vcs.git import GitCache
-from benchmark.vcs.workspace import capture_changes, prepare_workspace
+from benchmark.vcs.git import GitCache, run_git
+from benchmark.vcs.workspace import capture_changes, has_changes, prepare_workspace
 from test_basket import payload
 
 
@@ -71,6 +72,32 @@ def test_source_contains_only_before_with_fresh_root(history: tuple[GitCache, st
     )
 
 
+def test_snapshot_batches_blobs_and_preserves_tree(tmp_path: Path) -> None:
+    """Names never enter the line-based Git protocol, and repeated OIDs retain their modes."""
+    source = tmp_path / 'original'
+    source.mkdir()
+    git(source, 'init', '-q')
+    for index in range(64):
+        (source / f'empty {index}').touch()
+    name = '-file\twith\nユニコード'
+    binary = b'\0\xff\nblob 42\n\r\nend'
+    (source / name).write_bytes(binary)
+    (source / 'executable').write_bytes(binary)
+    (source / 'executable').chmod(0o755)
+    (source / 'link').symlink_to(name)
+    git(source, 'add', '.')
+    git(source, 'commit', '-qm', 'binary and unusual paths')
+    before = git(source, 'rev-parse', 'HEAD')
+    cache = GitCache(tmp_path / 'cache', 'https://github.com/owner/repo.git')
+    cache.path = source / '.git'
+    with patch.object(cache, 'run', wraps=cache.run) as run:
+        snapshot = prepare_workspace(cache, before, tmp_path / 'snapshot', '.')
+    assert [call.args[1] for call in run.call_args_list if call.args[0] == 'cat-file'] == ['--batch-check', '--batch']
+    assert git(snapshot.root, 'rev-parse', 'HEAD^{tree}') == git(source, 'rev-parse', 'HEAD^{tree}')
+    assert (snapshot.root / 'link').readlink() == Path(name)
+    assert (snapshot.root / name).read_bytes() == binary
+
+
 def test_new_cwd_does_not_copy_reference(history: tuple[GitCache, str, str], tmp_path: Path) -> None:
     """Verify new cwd does not copy reference."""
     cache, before, _after = history
@@ -92,6 +119,29 @@ def test_capture_tracked_untracked_empty_and_ignore(history: tuple[GitCache, str
     assert result.states['src/empty.py'].exists
     assert b'new file mode' in result.diff and b'empty.py' in result.diff
     assert b'secret.local' not in result.diff
+
+
+def test_has_changes_checks_names_only(history: tuple[GitCache, str, str], tmp_path: Path) -> None:
+    """Dirty setup is detected even if a binary change cannot be scored."""
+    cache, before, _after = history
+    snapshot = prepare_workspace(cache, before, tmp_path / 'source', 'src')
+    (snapshot.cwd / 'ignored.local').write_bytes(b'\0')
+    assert not has_changes(snapshot)
+    binary = snapshot.cwd / 'output.bin'
+    binary.write_bytes(b'\0\xff')
+    with patch('benchmark.vcs.workspace.run_git', wraps=run_git) as run:
+        assert has_changes(snapshot)
+    assert [call.args[0][0] for call in run.call_args_list] == ['diff', 'ls-files']
+    assert '--name-only' in run.call_args_list[0].args[0]
+    binary.unlink()
+    (snapshot.cwd / 'value.py').unlink()
+    git(snapshot.root, 'commit', '-qam', 'setup removed source')
+    assert has_changes(snapshot)
+    cache.stop = threading.Event()
+    cache.stop.set()
+    with pytest.raises(BenchmarkError) as caught:
+        has_changes(snapshot)
+    assert caught.value.code == 'operation_cancelled'
 
 
 def test_capture_uses_baseline_after_agent_commits(history: tuple[GitCache, str, str], tmp_path: Path) -> None:
