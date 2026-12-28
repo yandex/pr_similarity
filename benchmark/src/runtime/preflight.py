@@ -23,7 +23,7 @@ from benchmark.persistence.storage import file_lock
 from benchmark.runtime.lifecycle import Stop
 from benchmark.validation.basket import load_basket
 from benchmark.vcs.git import GitCache
-from benchmark.vcs.workspace import has_changes, prepare_workspace
+from benchmark.vcs.workspace import check_setup_source, prepare_workspace
 
 
 def _label(row: BasketRecord) -> str:
@@ -81,8 +81,7 @@ def _check(
         raise BenchmarkError(
             'python_preflight_failed', f'Invalid Python probe output. See {logs}.', exit_code=1
         ) from error
-    if has_changes(workspace):
-        raise BenchmarkError('setup_changed_source', 'Setup left changes in the source diff.', exit_code=1)
+    check_setup_source(workspace)
     print(f'  {_label(row)} Setup completed in {result.duration_seconds:.2f} s.', flush=True)
 
 

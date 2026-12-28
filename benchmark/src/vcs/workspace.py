@@ -168,9 +168,10 @@ def _changed_paths(workspace: Workspace) -> tuple[bytes, bytes]:
     return tracked, untracked
 
 
-def has_changes(workspace: Workspace) -> bool:
+def check_setup_source(workspace: Workspace) -> None:
     """Check setup cleanliness without generating patches or decoding source files."""
-    return any(_changed_paths(workspace))
+    if any(_changed_paths(workspace)):
+        raise BenchmarkError('setup_changed_source', 'Setup left changes in the source diff.', exit_code=1)
 
 
 def capture_changes(workspace: Workspace, rules: list[str]) -> CapturedChanges:

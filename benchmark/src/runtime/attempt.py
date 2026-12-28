@@ -65,7 +65,7 @@ from benchmark.vcs.git import GitCache
 from benchmark.vcs.workspace import (
     FileState,
     capture_changes,
-    has_changes,
+    check_setup_source,
     prepare_workspace,
     revision_states,
 )
@@ -323,8 +323,8 @@ class _Attempt:
                 raise BenchmarkError('operation_cancelled', 'Setup was cancelled.', exit_code=130)
             if result.status != 'completed':
                 raise BenchmarkError('setup_failed', 'Setup failed or timed out; see its separate log.', exit_code=1)
-        if entry is not None and has_changes(self.workspace):
-            raise BenchmarkError('setup_changed_source', 'Setup left changes in the source diff.', exit_code=1)
+        if entry is not None:
+            check_setup_source(self.workspace)
         python_evidence.before_agent = sandbox.check_python(cancel=self.stop, bindings=self.config.data.agent.env)
         write_json(self.artifacts / 'python.json', python_evidence)
         self.command.phase('config', self.row.id)
@@ -340,6 +340,9 @@ class _Attempt:
             self.command.message(f'{self.label}: Effective native config is unavailable.', level='WARNING')
         if self.stop.is_set():
             raise BenchmarkError('operation_cancelled', 'Task stopped before native execution.', exit_code=130)
+        if entry is not None:
+            # Python startup hooks and the native config probe can also write to the checkout.
+            check_setup_source(self.workspace)
         auth = _oauth(self.config, before_setup=False, cancel=self.stop)
         if auth is not None:
             self.command.add_secret(json.loads(auth)['openai']['access'])

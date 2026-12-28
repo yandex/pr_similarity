@@ -7,7 +7,7 @@ from unittest.mock import patch
 import pytest
 import yaml
 from benchmark.config import load_config
-from benchmark.execution.opencode import Invocation
+from benchmark.execution.opencode import EffectiveConfigResult, Invocation
 from benchmark.execution.process import ProcessResult
 from benchmark.execution.setup_cache import archive_digest
 from benchmark.metrics import rescore
@@ -19,7 +19,7 @@ from test_artifact_workflow import _inputs
 from test_runner import provision_fixture
 
 
-@pytest.mark.parametrize('case', ['miss', 'hit', 'binary', 'corrupt'])
+@pytest.mark.parametrize('case', ['miss', 'hit', 'binary', 'corrupt', 'probe'])
 def test_setup_failure_retries_without_scoring(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str) -> None:
     """Keep setup changes and failed cache reads separate from agent work."""
     inputs = _inputs(tmp_path)
@@ -45,12 +45,19 @@ def test_setup_failure_retries_without_scoring(tmp_path: Path, monkeypatch: pyte
 
     def setup(self: Invocation, cancel: Event, *, archive: Path | None) -> ProcessResult:
         assert (archive is None) == (case == 'miss')
-        (self.sandbox.source / 'src/value.py').write_bytes(b'\x00' if case == 'binary' else b'value = 2\n')
+        if case != 'probe':
+            (self.sandbox.source / 'src/value.py').write_bytes(b'\x00' if case == 'binary' else b'value = 2\n')
         (self.logs / 'setup.log').touch()
         return ProcessResult('completed', 0, 0)
 
+    def probe(self: Invocation, cancel: Event) -> EffectiveConfigResult:
+        assert case == 'probe'
+        (self.sandbox.source / 'src/value.py').write_bytes(b'value = 3\n')
+        return EffectiveConfigResult(status='unavailable', path=None, reason='Fixture probe')
+
     monkeypatch.setattr(Invocation, 'setup', setup)
-    monkeypatch.setattr(Invocation, 'dump_effective_config', lambda *_: pytest.fail('Setup edits reached OpenCode'))
+    monkeypatch.setattr(Invocation, 'dump_effective_config', probe)
+    monkeypatch.setattr(Invocation, 'run', lambda *_: pytest.fail('Preparation edits reached the agent'))
     code, directory = run(load_config(path), inputs.dataset, output=tmp_path / 'runs', progress='off')
     report = read_report(directory)
     assert code == 1 and report.run.status == 'completed_with_errors'
