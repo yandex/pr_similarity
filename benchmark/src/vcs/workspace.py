@@ -80,15 +80,17 @@ def prepare_workspace(cache: VCS, before: str, root: Path, relative_cwd: str) ->
         raise BenchmarkError('workspace_exists', 'A fresh attempt needs a new empty workspace path.', exit_code=1)
     root.mkdir(parents=True, mode=0o700)
     root = root.resolve()
+    tree = cache.tree(before)
+    if any(entry.mode not in _REGULAR_MODES | {'120000'} for entry in tree.values()):
+        raise BenchmarkError(
+            'unsupported_snapshot', 'This revision contains a Git submodule or unsupported file mode.', exit_code=1
+        )
+    read_batch = getattr(cache, 'blobs', None)
+    contents = read_batch(tree.values()) if read_batch else map(cache.blob, tree.values())
     links = []
-    for path, entry in cache.tree(before).items():
+    for (path, entry), content in zip(tree.items(), contents, strict=True):
         destination = root / path
         destination.parent.mkdir(parents=True, exist_ok=True)
-        if entry.mode not in _REGULAR_MODES | {'120000'}:
-            raise BenchmarkError(
-                'unsupported_snapshot', 'This revision contains a Git submodule or unsupported file mode.', exit_code=1
-            )
-        content = cache.blob(entry)
         if content.startswith(_LFS):
             raise BenchmarkError(
                 'unsupported_snapshot', 'This revision requires Git LFS contents, which v1 does not fetch.', exit_code=1
@@ -112,12 +114,12 @@ def prepare_workspace(cache: VCS, before: str, root: Path, relative_cwd: str) ->
                 'unsafe_snapshot', 'A source symlink points outside the snapshot or into Git metadata.', exit_code=1
             )
     run_git(['init', '-q', str(root)], timeout=cache.timeout, stop=cache.stop)
-    run_git(['config', 'core.autocrlf', 'false'], cwd=root)
+    run_git(['config', 'core.autocrlf', 'false'], cwd=root, stop=cache.stop)
     # Prevent repository attributes from transforming source bytes during capture.
     (root / '.git/info/attributes').write_text('* -filter -text -ident -working-tree-encoding\n')
-    run_git(['add', '--force', '--all', '--', '.'], cwd=root)
-    run_git(['commit', '--quiet', '--allow-empty', '-m', 'Benchmark before snapshot'], cwd=root)
-    baseline = run_git(['rev-parse', 'HEAD'], cwd=root).decode().strip()
+    run_git(['add', '--force', '--all', '--', '.'], cwd=root, stop=cache.stop)
+    run_git(['commit', '--quiet', '--allow-empty', '-m', 'Benchmark before snapshot'], cwd=root, stop=cache.stop)
+    baseline = run_git(['rev-parse', 'HEAD'], cwd=root, stop=cache.stop).decode().strip()
     cwd = root if relative_cwd == '.' else root / relative_cwd
     for ancestor in (cwd, *cwd.parents):
         if ancestor == root:
@@ -153,13 +155,28 @@ def read_working_state(root: Path, path: str, *, directory_is_absent: bool = Fal
     return FileState(True, _decode(candidate.read_bytes()), mode)
 
 
-def capture_changes(workspace: Workspace, rules: list[str]) -> CapturedChanges:
-    """Exclusions affect only agent changes, never the human reference."""
+def _changed_paths(workspace: Workspace) -> tuple[bytes, bytes]:
+    """List tracked changes from the frozen baseline and nonignored untracked paths."""
     tracked = run_git(
         ['diff', '--no-renames', '--no-ext-diff', '--no-textconv', '--name-only', '-z', workspace.baseline, '--'],
         cwd=workspace.root,
+        stop=workspace.cache.stop,
     )
-    untracked = run_git(['ls-files', '--others', '--exclude-standard', '-z'], cwd=workspace.root)
+    untracked = run_git(
+        ['ls-files', '--others', '--exclude-standard', '-z'], cwd=workspace.root, stop=workspace.cache.stop
+    )
+    return tracked, untracked
+
+
+def check_setup_source(workspace: Workspace) -> None:
+    """Check setup cleanliness without generating patches or decoding source files."""
+    if any(_changed_paths(workspace)):
+        raise BenchmarkError('setup_changed_source', 'Setup left changes in the source diff.', exit_code=1)
+
+
+def capture_changes(workspace: Workspace, rules: list[str]) -> CapturedChanges:
+    """Exclusions affect only agent changes, never the human reference."""
+    tracked, untracked = _changed_paths(workspace)
     try:
         tracked_paths = {safe_path(p.decode('utf-8')) for p in tracked.split(b'\0') if p}
         new_paths = {safe_path(p.decode('utf-8').removesuffix('/')) for p in untracked.split(b'\0') if p}

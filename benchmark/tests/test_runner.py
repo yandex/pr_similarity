@@ -20,7 +20,7 @@ from benchmark.execution.provisioning import Runtime
 from benchmark.execution.python_runtime import PythonRuntime
 from benchmark.execution.sandbox import Sandbox
 from benchmark.execution.telemetry import capture_telemetry
-from benchmark.metrics import scoring
+from benchmark.metrics import rescore, scoring
 from benchmark.models import Report, Run, State
 from benchmark.models.basket import BasketRecord, BasketV3, Generation
 from benchmark.models.evidence import (
@@ -502,10 +502,11 @@ def test_resume_resets_retry_budget_and_preserves_attempt_history(
     assert sorted(starts) == [0, 0, 1]
 
 
+@pytest.mark.parametrize('legacy', [False, True])
 def test_cancel_before_native_spawn_preserves_not_started_telemetry_for_resume_and_archive(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, legacy: bool
 ) -> None:
-    """A cancelled pre-spawn attempt is complete historical evidence, not a missing usage capture."""
+    """Keep pre-spawn evidence without scoring setup files during rescore or resume."""
     config, basket = config_and_basket(tmp_path)
     runtime = Runtime(
         Path('/usr/bin/true'),
@@ -555,6 +556,15 @@ def test_cancel_before_native_spawn_preserves_not_started_telemetry_for_resume_a
     monkeypatch.setattr(attempt_module._Attempt, 'prepare', cancelled_prepare)
     monkeypatch.setattr(attempt_module, 'capture_changes', lambda *_args: CapturedChanges({}, b'', {}))
     monkeypatch.setattr(attempt_module, 'save_triplets', _empty_triplet_fixture)
+    if legacy:
+        agent = attempt_module._Attempt.agent
+
+        def legacy_agent(state: attempt_module._Attempt) -> None:
+            """Reproduce the original pre-spawn result before sealing immutable evidence."""
+            agent(state)
+            state.row.execution = ReportTaskExecution(status='cancelled', exit_code=None, duration_seconds=0.0)
+
+        monkeypatch.setattr(attempt_module._Attempt, 'agent', legacy_agent)
 
     successful = fake_attempt(['success'])
     calls = 0
@@ -584,13 +594,25 @@ def test_cancel_before_native_spawn_preserves_not_started_telemetry_for_resume_a
     assert code == 130
     first = Outcome.model_validate(read_json(next((directory / 'tasks').glob('*/attempts/*/outcome.json'))))
     assert first.archive_complete
+    assert first.task.processing_status == 'interrupted'
+    assert first.task.execution == ReportTaskExecution(
+        status='cancelled' if legacy else 'not_started', exit_code=None, duration_seconds=0.0 if legacy else None
+    )
+    assert first.task.artifacts.triplets_manifest is not None
+    assert first.task.scoring.status == 'unavailable'
     receipt = TelemetryReceipt.model_validate(
         read_json(next((directory / 'tasks').glob('*/attempts/*/telemetry/receipt.json')))
     )
     assert receipt.status == 'not_started' and receipt.archive_complete
 
+    assert rescore.rescore(directory) == 0
+    store = RunStore.open(directory)
+    assert store.snapshot().tasks[0].scoring.status == 'unavailable'
+    operation = store.last_operation('rescore')
     assert run(config, basket, resume=directory, attempt_function=attempts)[0] == 0
     assert calls == 2
+    assert RunStore.open(directory).last_operation('rescore') == operation
+    assert reference(directory, first.seal.path) == first.seal
     archive = create_archive(directory, tmp_path / 'resumed.tar.gz')
     assert verify_archive(archive.path).complete
 

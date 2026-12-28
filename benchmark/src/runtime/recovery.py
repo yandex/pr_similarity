@@ -97,7 +97,11 @@ def recover_native_facts(store: RunStore, config: RunConfig) -> list[RecoveryNot
                 )
             )
         selected = store.state.tasks[index]
-        if selected.seal is None and selected.processing_status == 'running':
+        if (
+            selected.processing_status == 'running'
+            and selected.outcome is None
+            and not store.needs_outcome_recovery(selected.id)
+        ):
             report = store.snapshot()
             report.tasks[index].processing_status = 'interrupted'
             store.commit(report)
@@ -165,7 +169,9 @@ def recover_host_scores(store: RunStore, config: RunConfig, command: Command, st
     """
     report = store.snapshot()
     eligible = [
-        index for index, selected in enumerate(store.state.tasks) if needs_host_score(selected, report.tasks[index])
+        index
+        for index, selected in enumerate(store.state.tasks)
+        if needs_host_score(selected, report.tasks[index], store.directory)
     ]
     if not eligible:
         return report

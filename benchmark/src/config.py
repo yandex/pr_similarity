@@ -185,6 +185,15 @@ class RunConfig:
         """Return a defensive copy of the frozen semantic inputs."""
         return self._identity.model_copy(deep=True)
 
+    def read_setup(self, *, exit_code: int = 2) -> bytes:
+        """Read the declared script only if it still matches the validated configuration."""
+        setup = self.data.agent.setup
+        assert setup is not None
+        content = read_local_resource(Path(setup.script))
+        if self._identity.setup is None or bytes_sha256(content) != self._identity.setup.sha256:
+            raise BenchmarkError('resource_changed', 'Setup changed after config validation.', exit_code=exit_code)
+        return content
+
     def credential_environment(self) -> dict[str, str]:
         """Read current bindings without retaining them in config or identity."""
         result = {}
@@ -278,6 +287,11 @@ def load_config(path: Path, *, workers: int | None = None) -> RunConfig:
         raise BenchmarkError('invalid_tags', 'YAML tags must be nonempty strings without control characters.')
     directory = resolved.parent
     agent = settings.agent
+    if agent.setup is not None:
+        if agent.env.get('PRSIM_SETUP_CACHE', '0') not in ('0', '1', 'zstd'):
+            raise BenchmarkError('invalid_config', 'PRSIM_SETUP_CACHE accepts 0, 1 or zstd.')
+        if agent.env.get('PRSIM_SETUP_WHEELS', '0') not in ('0', '1'):
+            raise BenchmarkError('invalid_config', 'PRSIM_SETUP_WHEELS accepts 0 or 1.')
     overlap = set(agent.env) & set(agent.credentials)
     secret_env = any(re.search(r'(?:API_KEY|TOKEN|PASSWORD|SECRET)$', key) for key in agent.env)
     if overlap or secret_env or any(_reserved(key) for key in (*agent.env, *agent.credentials)):

@@ -3,6 +3,7 @@
 import copy
 import json
 import threading
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal, Protocol
@@ -17,6 +18,7 @@ from benchmark.execution.process import ProcessResult
 from benchmark.execution.provider_errors import ERROR_PRIORITY, FATAL_PROVIDER_CODES, classify_provider_error
 from benchmark.execution.provisioning import Runtime
 from benchmark.execution.sandbox import Sandbox
+from benchmark.execution.setup_cache import cache_entry, verified_archive
 from benchmark.execution.telemetry import capture_telemetry, unavailable_telemetry
 from benchmark.metrics.process import score_saved
 from benchmark.models.base import WireModel
@@ -63,6 +65,7 @@ from benchmark.vcs.git import GitCache
 from benchmark.vcs.workspace import (
     FileState,
     capture_changes,
+    check_setup_source,
     prepare_workspace,
     revision_states,
 )
@@ -284,6 +287,7 @@ class _Attempt:
             before_agent=None,
         )
         write_json(self.artifacts / 'python.json', python_evidence)
+        progress = self.command.progress
         self.invocation = Invocation(
             self.config,
             sandbox,
@@ -295,12 +299,22 @@ class _Attempt:
             run_directory=self.run_dir,
             agent_input=self.agent_input,
             on_quota=self.quota_stop,
+            on_activity=(
+                partial(progress.task_activity, self.row.id, self.attempt.sequence)
+                if progress is not None and progress.mode == 'tty'
+                else None
+            ),
         )
         self.prompt = self.invocation.prepare(self.row.agent_task)
         for value in self.invocation.secrets():
             self.command.add_secret(value)
         self.command.phase('setup', self.row.id)
-        result = self.invocation.setup(self.stop)
+        entry = cache_entry(self.config, self.basket_row, self.runtime.python)
+        archive = verified_archive(entry, self.config)
+        if entry is not None:
+            action = 'hit, mounting verified archive' if archive is not None else 'miss, running cold setup'
+            self.command.message(f'{self.label}: setup cache {action}')
+        result = self.invocation.setup(self.stop, archive=archive)
         self.row.setup = _process_data(result, skipped=result is None)
         if result is not None:
             self.row.artifacts.setup_log = (self.logs / 'setup.log').relative_to(self.run_dir).as_posix()
@@ -309,6 +323,8 @@ class _Attempt:
                 raise BenchmarkError('operation_cancelled', 'Setup was cancelled.', exit_code=130)
             if result.status != 'completed':
                 raise BenchmarkError('setup_failed', 'Setup failed or timed out; see its separate log.', exit_code=1)
+        if entry is not None:
+            check_setup_source(self.workspace)
         python_evidence.before_agent = sandbox.check_python(cancel=self.stop, bindings=self.config.data.agent.env)
         write_json(self.artifacts / 'python.json', python_evidence)
         self.command.phase('config', self.row.id)
@@ -324,6 +340,9 @@ class _Attempt:
             self.command.message(f'{self.label}: Effective native config is unavailable.', level='WARNING')
         if self.stop.is_set():
             raise BenchmarkError('operation_cancelled', 'Task stopped before native execution.', exit_code=130)
+        if entry is not None:
+            # Python startup hooks and the native config probe can also write to the checkout.
+            check_setup_source(self.workspace)
         auth = _oauth(self.config, before_setup=False, cancel=self.stop)
         if auth is not None:
             self.command.add_secret(json.loads(auth)['openai']['access'])
@@ -339,11 +358,13 @@ class _Attempt:
         started = utc_now()
         try:
             result, self.tracker = self.invocation.run(self.prompt, self.stop)
+            if result.status == 'cancelled':
+                self.row.processing_status = 'interrupted'
+                if not self.invocation.agent_started:
+                    return
             self.row.execution = ReportTaskExecution(
                 status=result.status, exit_code=result.exit_code, duration_seconds=result.duration_seconds
             )
-            if result.status == 'cancelled':
-                self.row.processing_status = 'interrupted'
             self.native_timing.duration_seconds = result.duration_seconds if self.invocation.agent_started else None
         finally:
             self.opencode_started = self.invocation.agent_started

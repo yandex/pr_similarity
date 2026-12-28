@@ -7,9 +7,10 @@ import signal
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
+from io import BytesIO
 from pathlib import Path
 
 from benchmark.errors import BenchmarkError
@@ -19,6 +20,8 @@ from benchmark.persistence.storage import file_lock
 from benchmark.vcs.git_auth import credential_environment, isolated_environment
 
 _SHA = re.compile(r'[0-9a-f]{40}\Z')
+_BLOB_HEADER = re.compile(rb'([0-9a-f]{40}) blob (0|[1-9][0-9]{0,19})\n')
+_BATCH_BYTES = 8 * 1024 * 1024
 
 
 def safe_path(value: str, *, allow_root: bool = False) -> str:
@@ -231,6 +234,15 @@ class TreeEntry:
     oid: str
 
 
+def _verified_blob(entry: TreeEntry, content: bytes) -> bytes:
+    """Check the Git object identity without making another copy of a large blob."""
+    digest = hashlib.sha1(f'blob {len(content)}\0'.encode())
+    digest.update(content)
+    if digest.hexdigest() != entry.oid:
+        raise BenchmarkError('git_corrupt', 'A cached Git blob is damaged; repair the object cache.', exit_code=1)
+    return content
+
+
 class GitCache:
     """Share objects through a per-repository lock; never share task workspaces."""
 
@@ -261,9 +273,11 @@ class GitCache:
                 'Git retrieval limits must be positive and initial_depth must not exceed max_depth.',
             )
 
-    def run(self, *arguments: str) -> bytes:
+    def run(self, *arguments: str, input_bytes: bytes | None = None) -> bytes:
         """Run Git against this cache with its timeout and cancellation policy."""
-        return run_git(['--git-dir', str(self.path), *arguments], timeout=self.timeout, stop=self.stop)
+        return run_git(
+            ['--git-dir', str(self.path), *arguments], timeout=self.timeout, stop=self.stop, input_bytes=input_bytes
+        )
 
     @contextmanager
     def lock(self) -> Iterator[None]:
@@ -403,11 +417,52 @@ class GitCache:
 
     def blob(self, entry: TreeEntry) -> bytes:
         """Read and validate one frozen Git blob."""
-        content = self.run('cat-file', 'blob', entry.oid)
-        actual = hashlib.sha1(f'blob {len(content)}\0'.encode() + content).hexdigest()
-        if actual != entry.oid:
-            raise BenchmarkError('git_corrupt', 'A cached Git blob is damaged; repair the object cache.', exit_code=1)
-        return content
+        return _verified_blob(entry, self.run('cat-file', 'blob', entry.oid))
+
+    def blobs(self, entries: Collection[TreeEntry]) -> Iterator[bytes]:
+        """Read in tree order, limiting each response to a batch or one oversized blob."""
+        if not entries:
+            return
+        if any(not _SHA.fullmatch(entry.oid) for entry in entries):
+            raise BenchmarkError('git_corrupt', 'Cached Git object identity is invalid.', exit_code=1)
+        requests = ''.join(entry.oid + '\n' for entry in entries).encode('ascii')
+        metadata = BytesIO(self.run('cat-file', '--batch-check', '--buffer', input_bytes=requests))
+        batch = []
+        total = 0
+        for entry in entries:
+            header = metadata.readline()
+            match = _BLOB_HEADER.fullmatch(header)
+            if not match or match[1].decode('ascii') != entry.oid:
+                raise BenchmarkError('git_corrupt', 'Cached Git blob metadata is invalid.', exit_code=1)
+            size = int(match[2])
+            length = len(header) + size + 1
+            if batch and total + length > _BATCH_BYTES:
+                yield from self._read_batch(batch)
+                batch.clear()
+                total = 0
+            batch.append((entry, size))
+            total += length
+        if metadata.read(1):
+            raise BenchmarkError('git_corrupt', 'Unexpected Git blob metadata.', exit_code=1)
+        yield from self._read_batch(batch)
+
+    def _read_batch(self, batch: list[tuple[TreeEntry, int]]) -> Iterator[bytes]:
+        """Require one exact header, binary payload and LF per requested object."""
+        requests = ''.join(entry.oid + '\n' for entry, _ in batch).encode('ascii')
+        data = self.run('cat-file', '--batch', '--buffer', input_bytes=requests)
+        offset = 0
+        for entry, size in batch:
+            if self.stop is not None and self.stop.is_set():
+                raise BenchmarkError('operation_cancelled', 'Git preparation was cancelled.', exit_code=130)
+            header = f'{entry.oid} blob {size}\n'.encode('ascii')
+            start = offset + len(header)
+            end = start + size
+            if not data.startswith(header, offset) or data[end : end + 1] != b'\n':
+                raise BenchmarkError('git_corrupt', 'Cached Git blob framing is invalid.', exit_code=1)
+            yield _verified_blob(entry, data[start:end])
+            offset = end + 1
+        if offset != len(data):
+            raise BenchmarkError('git_corrupt', 'Unexpected data after Git blobs.', exit_code=1)
 
     def verify_reference(self, row: BasketRecord) -> None:
         """Prove exported paths/blobs/modes against the frozen Git endpoints."""

@@ -246,6 +246,37 @@ def test_real_pty_viewport_resize_hidden_count_and_frozen_history() -> None:
         os.close(slave)
 
 
+def test_tty_activity_is_per_attempt_and_uses_existing_refresh(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A burst of OpenCode events updates only its running row on the next refresh."""
+    clock = [0.0]
+    stream = io.StringIO()
+    monkeypatch.setattr(stream, 'isatty', lambda: True)
+    monkeypatch.setattr(progress_module.shutil, 'get_terminal_size', lambda **_kwargs: os.terminal_size((80, 24)))
+    progress = Progress('auto', total=2, stream=stream, clock=lambda: clock[0])
+    for ordinal in (1, 2):
+        progress.task_start(str(ordinal), ordinal=ordinal)
+        progress.task_phase(str(ordinal), 'running')
+    progress.poll()
+    initial = stream.getvalue()
+    progress.task_activity('1', 1, 'tool_use', 'read')
+    for _ in range(10):
+        progress.task_activity('1', 1, 'step_finish', None)
+    progress.task_activity('1', 1, 'tool_use', 'edit')
+    progress.poll()
+    assert stream.getvalue() == initial
+    clock[0] = 62
+    progress.poll()
+    lines = stream.getvalue().splitlines()
+    assert 'running · 01:02 · steps=10 · last=edit' in lines[-2]
+    assert lines[-1].endswith('steps=0')
+    progress.task_start('1', ordinal=1, attempt_sequence=2)
+    progress.task_phase('1', 'running')
+    progress.task_activity('1', 1, 'step_finish', None)
+    clock[0] += 1
+    progress.poll()
+    assert stream.getvalue().splitlines()[-2].endswith('attempt 2 · running · 00:01 · steps=0')
+
+
 def test_attempt_elapsed_is_independent_frozen_and_reset_on_retry() -> None:
     """Each attempt owns a clock; retries cannot inflate its final duration."""
     clock = [100.0]

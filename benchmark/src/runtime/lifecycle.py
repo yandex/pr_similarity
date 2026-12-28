@@ -1,12 +1,16 @@
 """Cancellation intent and native retry policy without artifact selection."""
 
 import threading
+from pathlib import Path
 from types import FrameType
 from typing import Literal, Protocol
 
 from benchmark.execution.provider_errors import ERROR_PRIORITY
+from benchmark.models.evidence import Seal
 from benchmark.models.report import ReportError, TaskDraft
 from benchmark.models.state import StateTaskItem
+from benchmark.persistence.artifact_refs import read_reference
+from benchmark.persistence.run_store import native_not_started
 
 
 class RetryPolicy(Protocol):
@@ -93,14 +97,13 @@ def retry_reasons(row: TaskDraft, categories: list[str]) -> list[str]:
     return result
 
 
-def needs_host_score(selected: StateTaskItem, row: TaskDraft) -> bool:
+def needs_host_score(selected: StateTaskItem, row: TaskDraft, directory: Path) -> bool:
     """Require sealed source before planning or executing recovery of a missing host score."""
-    return (
-        selected.seal is not None
-        and row.artifacts.triplets_manifest is not None
-        and row.scoring.status != 'available'
-        and row.execution.status in ('completed', 'timeout', 'error', 'cancelled')
-    )
+    if selected.seal is None or row.artifacts.triplets_manifest is None or row.scoring.status == 'available':
+        return False
+    if row.execution.status == 'cancelled':
+        return not native_not_started(read_reference(directory, selected.seal, Seal))
+    return row.execution.status in ('completed', 'timeout', 'error')
 
 
 def native_policy(
@@ -110,7 +113,11 @@ def native_policy(
     reasons = retry_reasons(row, retries.categories)
     if fatal:
         return 'retry_pending', reasons
-    if scoring_error is not None and row.artifacts.triplets_manifest is not None:
+    if (
+        scoring_error is not None
+        and row.artifacts.triplets_manifest is not None
+        and row.execution.status != 'not_started'
+    ):
         return 'interrupted', []
     if row.processing_status == 'interrupted' or row.execution.status == 'cancelled':
         return 'interrupted', []

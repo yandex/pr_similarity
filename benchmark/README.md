@@ -63,6 +63,12 @@ agent inputs when resuming.
 
 ## Results
 
+In a terminal, each active task shows its phase, elapsed time, completed
+OpenCode steps and last tool. Compare saved runs from the same basket with
+`make history OUTPUT=./output`. The table groups runs by basket hash and uses
+the [local report defaults](docs/results.md). A dash marks an unavailable
+value. With partial token counts, ≥ marks a lower bound and ≤ an upper bound.
+
 Open `report.json` for the saved results, or create a browser report:
 
 ```bash
@@ -96,6 +102,7 @@ Native OpenCode integrations have their own fields; see the
 | [chatgpt-oauth.yaml](examples/chatgpt-oauth.yaml) | ChatGPT subscription OAuth | Short baseline recipe; login with `make auth CONFIG=examples/chatgpt-oauth.yaml` |
 | [openai-endpoint.yaml](examples/openai-endpoint.yaml) | Custom OpenAI endpoint, native SDK | Replace the example baseURL; set `OPENAI_API_KEY` and the model |
 | [openai-tdd.yaml](examples/openai-tdd.yaml) | OpenAI API with the Superpowers TDD skill | `OPENAI_API_KEY` and the model; skill and agent instructions are included locally |
+| [pandas-luna.yaml](examples/pandas-luna.yaml) | ChatGPT subscription OAuth | [Build and check pandas without a model call](docs/local-pandas.md), then run Luna |
 | [custom-tools.yaml](examples/custom-tools.yaml) | ChatGPT OAuth with a setup-installed documentation search CLI | Login with this CONFIG; setup script and rules are included locally |
 
 Examples use one worker and a 30-minute agent timeout. They enable automatic
@@ -217,7 +224,9 @@ See [quota-stop and task states](docs/reference.md#resume-retries-progress-and-l
 <details>
 <summary>Workers, Git-cache waits and saved evidence</summary>
 
-Set `workers` in YAML for normal concurrency, or pass `WORKERS=5` to override it.
+Set `workers` in YAML for normal concurrency, or pass `WORKERS=5` to override it
+for one `make preflight`, `make run` or resume. [Preflight](docs/local-pandas.md)
+can build independent workspaces in parallel before you sign in.
 Workers have separate task snapshots, setup processes and OpenCode HOME, but
 share host resources and provider quotas. Tasks using the same repository wait
 for its Git-cache lock until it is available or you cancel with Ctrl+C. Waiting

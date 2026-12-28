@@ -29,6 +29,8 @@ class TaskProgress:
     elapsed: float | None = None
     mf: float | None = None
     lcf: float | None = None
+    steps: int = 0
+    last_tool: str | None = None
 
 
 class Progress:
@@ -137,6 +139,17 @@ class Progress:
                 self._force = True
                 self._task_messages.append((self._task_line(task), False))
 
+    def task_activity(self, task_id: str, attempt: int, kind: str, tool: str | None) -> None:
+        """Coalesce native events for the next terminal refresh without queuing messages."""
+        with self._lock:
+            task = self.tasks.get(task_id)
+            if task is None or task.attempt != attempt or task.phase != 'running':
+                return
+            if kind == 'step_finish':
+                task.steps += 1
+            elif kind == 'tool_use':
+                task.last_tool = tool
+
     def task_result(self, task_id: str, *, mf: float | None, lcf: float | None) -> None:
         """Freeze this attempt's elapsed time and already-persisted quality scores."""
         with self._lock:
@@ -185,6 +198,10 @@ class Progress:
         ordinal = f'{task.ordinal:0{max(3, len(str(self.total)))}d}'
         elapsed = task.elapsed if task.elapsed is not None else self.clock() - task.started
         details = f'{task.phase} · {tqdm_interval(elapsed)}'
+        if self.mode == 'tty' and task.phase == 'running':
+            details += f' · steps={task.steps}'
+            if task.last_tool:
+                details += f' · last={task.last_tool}'
         if task.mf is not None and task.lcf is not None:
             details += f' · Mf={task.mf:.3f} LCf={task.lcf:.3f}'
         line = f'Task {ordinal}/{self.total} · attempt {task.attempt} · {details}'

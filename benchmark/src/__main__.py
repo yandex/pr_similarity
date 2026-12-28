@@ -12,10 +12,12 @@ from benchmark.errors import OPERATION_ERRORS, BenchmarkError
 from benchmark.execution.auth import native_login
 from benchmark.execution.provisioning import provision_opencode
 from benchmark.metrics.rescore import rescore
+from benchmark.presentation.history import show_history
 from benchmark.presentation.report import read_report
 from benchmark.presentation.visualize import visualize
 from benchmark.pricing.operations import reprice
 from benchmark.publication.publish import publish
+from benchmark.runtime.preflight import preflight
 from benchmark.runtime.runner import run
 from dotenv import load_dotenv
 
@@ -39,28 +41,33 @@ def parser() -> argparse.ArgumentParser:
 
     result = SafeParser(description='Benchmark frozen Git coding tasks with OpenCode.')
     commands = result.add_subparsers(dest='command', required=True)
+    check = commands.add_parser('preflight')
     launch = commands.add_parser('run')
-    launch.add_argument('--config', type=Path, default=env('CONFIG') or 'config.yaml')
-    launch.add_argument('--dataset', type=Path, default=env('DATASET') or 'basket.json')
+    price = commands.add_parser('reprice')
+    score = commands.add_parser('rescore')
+    auth = commands.add_parser('auth')
+    history = commands.add_parser('history')
+    view = commands.add_parser('visualize')
+    upload = commands.add_parser('publish')
+
+    for sub in (check, launch, auth):
+        sub.add_argument('--config', type=Path, default=env('CONFIG') or 'config.yaml')
+    for sub in (check, launch):
+        sub.add_argument('--dataset', type=Path, default=env('DATASET') or 'basket.json')
+        sub.add_argument('--workers', type=int, default=env('WORKERS'))
+    for sub in (price, score, view, upload):
+        sub.add_argument('--run', type=Path, default=env('RUN'))
+    for sub in (launch, price):
+        sub.add_argument('--pricing', type=Path, default=env('PRICING'))
+    for sub in (launch, upload):
+        sub.add_argument('--progress', choices=('auto', 'plain', 'off'), default=env('PROGRESS') or 'auto')
+
     launch.add_argument('--output', type=Path, default=env('OUTPUT'))
     launch.add_argument('--resume', type=Path, default=env('RESUME'))
-    launch.add_argument('--workers', type=int, default=env('WORKERS'))
     launch.add_argument('--reprice', choices=('0', '1'), default=env('REPRICE') or '0')
-    launch.add_argument('--pricing', type=Path, default=env('PRICING'))
-    launch.add_argument('--progress', choices=('auto', 'plain', 'off'), default=env('PROGRESS') or 'auto')
-    price = commands.add_parser('reprice')
-    price.add_argument('--run', type=Path, default=env('RUN'))
-    price.add_argument('--pricing', type=Path, default=env('PRICING'))
-    score = commands.add_parser('rescore')
-    score.add_argument('--run', type=Path, default=env('RUN'))
-    auth = commands.add_parser('auth')
-    auth.add_argument('--config', type=Path, default=env('CONFIG') or 'config.yaml')
     auth.add_argument('--flow', choices=('headless', 'browser'), default=env('AUTH_FLOW') or 'headless')
-    view = commands.add_parser('visualize')
-    view.add_argument('--run', type=Path, default=env('RUN'))
+    history.add_argument('--output', type=Path, default=env('OUTPUT') or './output')
     view.add_argument('--open-browser', choices=('0', '1'), default=env('OPEN_BROWSER') or '0')
-    upload = commands.add_parser('publish')
-    upload.add_argument('--run', type=Path, default=env('RUN'))
     upload.add_argument('--url', default=env('URL'))
     upload.add_argument('--dry-run', choices=('0', '1'), default=env('DRY_RUN') or '0')
     upload.add_argument('--overwrite', choices=('0', '1'), default=env('OVERWRITE') or '0')
@@ -74,8 +81,7 @@ def parser() -> argparse.ArgumentParser:
     upload.add_argument('--token-file', type=Path, default=env('TOKEN_FILE'))
     upload.add_argument('--token-env', default=env('TOKEN_ENV'))
     upload.add_argument('--token-prompt', choices=('0', '1'), default=env('TOKEN_PROMPT') or '0')
-    upload.add_argument('--progress', choices=('auto', 'plain', 'off'), default=env('PROGRESS') or 'auto')
-    for sub in (launch, price, score, auth, view, upload):
+    for sub in (check, launch, price, score, auth, history, view, upload):
         sub.add_argument(
             '--log-level', choices=('DEBUG', 'INFO', 'WARNING', 'ERROR'), default=env('LOG_LEVEL') or 'INFO'
         )
@@ -122,6 +128,9 @@ def _view(args: argparse.Namespace) -> int:
 
 def dispatch(args: argparse.Namespace) -> int:
     """Dispatch an operation after common argument validation."""
+    if args.command == 'preflight':
+        preflight(load_config(args.config, workers=args.workers), args.dataset)
+        return 0
     if args.command == 'run':
         return _launch(args)
     if args.command == 'reprice':
@@ -144,6 +153,9 @@ def dispatch(args: argparse.Namespace) -> int:
             timeout=config.data.provisioning.download_timeout_seconds,
         )
         return native_login(runtime.binary, Path(config.data.agent.auth.profile), flow=args.flow)
+    if args.command == 'history':
+        show_history(args.output)
+        return 0
     if args.command == 'visualize':
         return _view(args)
     if args.command == 'publish':
@@ -182,7 +194,9 @@ def main() -> int:
                 'unsupported_parameter',
                 'Unsupported Make parameter: task selectors and literal credentials/owner are forbidden.',
             )
-        required = ('CONFIG', 'DATASET') if args.command == 'run' else ('CONFIG',) if args.command == 'auth' else ()
+        required = ('CONFIG',) if args.command == 'auth' else ()
+        if args.command in ('run', 'preflight'):
+            required = ('CONFIG', 'DATASET')
         for name in required:
             if 'PRSIM_BM_' + name in os.environ and not os.environ['PRSIM_BM_' + name].strip():
                 raise BenchmarkError('invalid_arguments', f'{name} must not be empty.')

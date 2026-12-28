@@ -32,7 +32,7 @@ class Sandbox:
     cwd: Path
     home: Path
     runtime_files: Path
-    binary: Path
+    binary: Path | None
     python: PythonRuntime | None = None
 
     def __post_init__(self) -> None:
@@ -54,7 +54,7 @@ class Sandbox:
         for name in ('config', 'cache', 'data', 'state'):
             (self.home / name).mkdir(exist_ok=True, mode=0o700)
 
-    def command(self, argv: list[str]) -> list[str]:
+    def command(self, argv: list[str], *, setup_archive: Path | None = None, wheels: Path | None = None) -> list[str]:
         """Mount only approved system files, the before tree and attempt-private state."""
         args = [
             self.executable,
@@ -105,11 +105,16 @@ class Sandbox:
         )
         if self.python is not None:
             args.extend(python_mounts(self.python))
+        if setup_archive is not None:
+            args.extend(['--ro-bind', str(setup_archive), f'/benchmark-{setup_archive.name}'])
+        elif wheels is not None:
+            args.extend(['--ro-bind', str(wheels), '/benchmark-wheels'])
         metadata = self.source / '.git'
         if metadata.exists():
             # A fresh local root enables project detection without exporting original history.
             args.extend(['--ro-bind', str(metadata.resolve()), '/repo/.git'])
-        args.extend(['--ro-bind', str(self.binary.resolve()), '/benchmark-bin/opencode'])
+        if self.binary is not None:
+            args.extend(['--ro-bind', str(self.binary.resolve()), '/benchmark-bin/opencode'])
         relative = self.cwd.resolve().relative_to(self.source.resolve()).as_posix()
         args.extend(['--chdir', '/repo' if relative == '.' else '/repo/' + relative])
         args.extend(['--', *argv])

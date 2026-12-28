@@ -100,6 +100,18 @@ from benchmark.validation.contracts import validate_document
 from pydantic import ValidationError
 
 
+def native_not_started(seal: Seal) -> bool:
+    """Recognize pre-launch cancellation in older seals that recorded it as cancelled."""
+    streams = seal.evidence.streams
+    return seal.task.execution.status == 'not_started' or (
+        seal.task.execution.status == 'cancelled'
+        and seal.native_timing.started_at is None
+        and streams is not None
+        and streams.receipt is not None
+        and streams.receipt.status == 'not_started'
+    )
+
+
 def _selection(registration: TaskRegistration) -> StateTaskItem:
     """Initialize scheduling without copying mutable native result state."""
     return StateTaskItem(
@@ -1033,11 +1045,22 @@ class RunStore:
             return self._rebuild()
 
     def needs_outcome_recovery(self, task_id: str) -> bool:
-        """Require an outcome unless a sealed quota failure explicitly needs native replay."""
+        """Require host recovery before retrying a sealed, cancelled attempt."""
         selected = next(row for row in self.state.tasks if row.id == task_id)
         if selected.seal is None or selected.outcome is not None:
             return False
         seal = read_reference(self.directory, selected.seal, Seal)
+        if native_not_started(seal):
+            return False
+        if (
+            selected.processing_status in ('running', 'interrupted')
+            and seal.task.execution.status == 'cancelled'
+            and seal.native_timing.started_at is not None
+        ):
+            # A crash can leave the recovered score committed before the scheduler status.
+            score = self._selected_result(selected, 'scoring')
+            if isinstance(score, ScoreItem) and score.scoring.status == 'available':
+                return False
         error = seal.task.infrastructure_error
         return not (
             selected.processing_status in ('retry_pending', 'interrupted')

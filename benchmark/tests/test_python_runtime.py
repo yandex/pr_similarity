@@ -354,9 +354,11 @@ def test_host_and_user_marker_packages_are_not_inherited(
     installation = tmp_path / 'installation'
     shutil.copytree(base_python.root, installation)
     stdlib = installation / 'lib/python3.12'
-    packages = stdlib / 'site-packages'
-    packages.mkdir()
-    (packages / 'host_package_marker.py').write_text('VALUE = "host"\n')
+    # Debian and Ubuntu use dist-packages outside virtual environments.
+    package_dirs = [stdlib / name for name in ('site-packages', 'dist-packages')]
+    for packages in package_dirs:
+        packages.mkdir()
+        (packages / 'host_package_marker.py').write_text('VALUE = "host"\n')
     userbase = tmp_path / 'user'
     usersite = userbase / 'lib/python3.12/site-packages'
     usersite.mkdir(parents=True)
@@ -376,9 +378,10 @@ def test_host_and_user_marker_packages_are_not_inherited(
             python_runtime.sysconfig, 'get_path', lambda name: str(stdlib) if name == 'stdlib' else original_path(name)
         )
         runtime = prepare_python(tmp_path / 'cache')
-    assert not (runtime.root / 'lib/python3.12/site-packages').exists()
+    for packages in package_dirs:
+        assert not (runtime.root / packages.relative_to(installation)).exists()
     monkeypatch.setenv('PYTHONUSERBASE', str(userbase))
-    monkeypatch.setenv('PYTHONPATH', str(packages))
+    monkeypatch.setenv('PYTHONPATH', os.pathsep.join(map(str, package_dirs)))
     source = tmp_path / 'source'
     source.mkdir()
     sandbox = Sandbox(

@@ -80,6 +80,10 @@ def main() -> None:
         print(os.environ['OPENCODE_CONFIG_CONTENT'])
     else:
         assert 'run' in sys.argv and '--format' in sys.argv
+        assert not Path('/benchmark-setup.tar.gz').exists()
+        assert not Path('/benchmark-setup.tar.zst').exists()
+        assert not Path('/benchmark-wheels').exists()
+        assert not Path('/benchmark-runtime/save-setup').exists()
         mark_attempt()
         assert sys.stdin.buffer.read()
         changes()

@@ -1,0 +1,35 @@
+schema_version: 1
+# From benchmark/: make auth CONFIG=examples/pandas-luna.yaml AUTH_FLOW=headless
+# make run CONFIG=examples/pandas-luna.yaml DATASET=examples/baskets/pandas/pandas-2026H1-1.json
+workers: 1
+tags: [pandas]
+agent:
+  name: pandas-luna
+  runtime: opencode:v1.19.6
+  auth:
+    mode: chatgpt_oauth
+    profile: ~/.local/share/prsimbm/chatgpt
+  config:
+    opencode_json:
+      model: openai/gpt-6-luna
+      provider:
+        openai:
+          models:
+            gpt-6-luna:
+              options:
+                reasoningEffort: medium
+                serviceTier: default
+      permission:
+        '*': allow
+  setup:
+    script: ./setup-pandas.sh
+    timeout_seconds: 3600
+  timeout_seconds: 1800
+  retries:
+    max_retries: 1
+    categories: []
+  env:
+    PRSIM_SETUP_CACHE: '1'  # '1' for gzip, 'zstd' for zstd, '0' to build from scratch.
+    PRSIM_SETUP_WHEELS: '1'  # Share pinned wheels across cold builds in preflight.
+    PYTHONSAFEPATH: '1'  # Keep source subdirectories from shadowing the standard library.
+  credentials: {}

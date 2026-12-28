@@ -18,9 +18,10 @@ from benchmark.execution.agent_input import (
 from benchmark.execution.process import ProcessResult, run_process
 from benchmark.execution.provider_errors import classify_provider_error
 from benchmark.execution.sandbox import Sandbox
+from benchmark.execution.setup_cache import verified_wheels, wheel_entry
 from benchmark.execution.transcript import Transcript
 from benchmark.json_types import JsonObject
-from benchmark.local_resources import read_local_resource, require_regular_file
+from benchmark.local_resources import require_regular_file
 from benchmark.models.base import WireModel, json_value
 from benchmark.models.evidence import StreamReceipt
 from benchmark.models.report import ReportAgentInput, ReportError
@@ -107,6 +108,7 @@ class Invocation:
     tracker: EventTracker | None = field(default=None, init=False)
     effective_provider: str | None = None
     effective_captured: bool = False
+    on_activity: Callable[[str, str | None], None] | None = None
 
     @property
     def oauth_openai(self) -> bool:
@@ -175,11 +177,7 @@ class Invocation:
             },
         )
         if agent.setup is not None and self.run_directory is None:
-            content = read_local_resource(Path(agent.setup.script))
-            setup_identity = self.config.identity().setup
-            assert setup_identity is not None
-            if bytes_sha256(content) != setup_identity.sha256:
-                raise BenchmarkError('resource_changed', 'Setup script changed after config validation.', exit_code=1)
+            content = self.config.read_setup(exit_code=1)
             save_public(self.artifacts / 'setup.sh', content)
             atomic_write(self.sandbox.runtime_files / 'setup.sh', content)
         assert native is not None
@@ -268,14 +266,15 @@ class Invocation:
                 reason='Effective OpenCode config could not be dumped; see the diagnostic log.',
             )
 
-    def setup(self, cancel: threading.Event) -> ProcessResult | None:
+    def setup(self, cancel: threading.Event, *, archive: Path | None = None) -> ProcessResult | None:
         """Run the optional setup with its separate timeout and log."""
         setup = self.config.data.agent.setup
         if setup is None:
             return None
         assert self._environment is not None
+        wheels = verified_wheels(wheel_entry(self.config, self.sandbox.python)) if archive is None else None
         return run_process(
-            self.sandbox.command(['/bin/bash', '/benchmark-runtime/setup.sh']),
+            self.sandbox.command(['/bin/bash', '/benchmark-runtime/setup.sh'], setup_archive=archive, wheels=wheels),
             env=self._environment,
             cwd=self.sandbox.source,
             timeout=setup.timeout_seconds,
@@ -306,6 +305,7 @@ class Invocation:
             attempt_sequence=self.attempt_sequence,
             model=model,
             secrets=self.secrets(),
+            on_activity=self.on_activity,
         )
 
         def started() -> None:

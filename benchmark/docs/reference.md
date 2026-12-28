@@ -81,15 +81,18 @@ counts growth of Git object and temporary-pack storage during retrieval.
 Ctrl+C stops issuing tasks, cancels active processes and saves an interrupted
 state. Resume resets the retry budget for unfinished tasks and preserves
 attempt sequence/history. Scoring runs in an owned child process and can be
-cancelled too. If a native seal binds intact source, resume completes its host scoring without
-another agent call. Scoring failure/cancellation stays host-only; unknown/lost
+cancelled too. If the agent started and a native seal binds intact source,
+resume completes its host scoring without another agent call. Attempts stopped
+before launch retain setup evidence. Both resume and offline rescoring skip
+scoring those attempts. Scoring failure/cancellation stays host-only; unknown/lost
 telemetry is not recovered by repeating the old model session. This host
 recovery does not consume the reset budget for fresh native attempts. Repeated
 Ctrl+C only asks you to wait: termination deadlines remain controlled by the code,
 and saved artifacts are not cut short by another signal.
 
 After a hard stop, resume adopts valid saved seal/outcome files before deciding
-whether another native attempt is needed. If no native seal was saved, it records
+whether another native attempt is needed. If a new attempt replaces one with
+a missing seal or outcome, the runner records
 `attempts/NNN/interruption.json` with the exact start receipt, recovery time and
 missing facts. This observation does not invent an execution result or end time.
 The next attempt gets a new sequence; the original directory and UUID remain.
@@ -133,7 +136,9 @@ their previous policies. Reset hints are advisory; they do not authorize a retry
 PROGRESS defaults to auto: TTY creates a task row when work starts, then updates
 that row through preparing/setup/running/saving/scoring and retries. Ordinal,
 attempt and execution/scoring outcome remain visible; paths/hashes stay in files.
-Final rows freeze once. Active rows fit the viewport, with a hidden-task count.
+During execution a TTY row shows the number of completed OpenCode steps and
+the last tool name for this attempt. Tool input and output stay out of the
+progress display. Final rows freeze once. Active rows fit the viewport, with a hidden-task count.
 Redirected/plain output prints significant transitions and a five-second heartbeat;
 off keeps the final summary, warnings and errors. Counters use saved completed/total
 and active work. The summary shows total run time; each task row shows its own

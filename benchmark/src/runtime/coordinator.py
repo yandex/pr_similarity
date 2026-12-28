@@ -355,7 +355,7 @@ class Coordinator:
         host = {
             row.id
             for selected, row in owned
-            if self.resumed and not after_host_recovery and needs_host_score(selected, row)
+            if self.resumed and not after_host_recovery and needs_host_score(selected, row, self.store.directory)
         }
         reused = sum(row.processing_status == 'completed' and row.id not in host for _selected, row in owned)
         native = [
