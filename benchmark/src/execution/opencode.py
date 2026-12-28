@@ -18,6 +18,7 @@ from benchmark.execution.agent_input import (
 from benchmark.execution.process import ProcessResult, run_process
 from benchmark.execution.provider_errors import classify_provider_error
 from benchmark.execution.sandbox import Sandbox
+from benchmark.execution.setup_cache import verified_wheels, wheel_entry
 from benchmark.execution.transcript import Transcript
 from benchmark.json_types import JsonObject
 from benchmark.local_resources import require_regular_file
@@ -271,8 +272,9 @@ class Invocation:
         if setup is None:
             return None
         assert self._environment is not None
+        wheels = verified_wheels(wheel_entry(self.config, self.sandbox.python)) if archive is None else None
         return run_process(
-            self.sandbox.command(['/bin/bash', '/benchmark-runtime/setup.sh'], setup_archive=archive),
+            self.sandbox.command(['/bin/bash', '/benchmark-runtime/setup.sh'], setup_archive=archive, wheels=wheels),
             env=self._environment,
             cwd=self.sandbox.source,
             timeout=setup.timeout_seconds,

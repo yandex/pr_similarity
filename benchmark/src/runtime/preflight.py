@@ -17,7 +17,15 @@ from benchmark.execution.cancellation import check_cancelled
 from benchmark.execution.process import run_process
 from benchmark.execution.python_runtime import PythonRuntime, prepare_python
 from benchmark.execution.sandbox import Sandbox
-from benchmark.execution.setup_cache import archive_digest, archive_name, cache_entry, verified_archive
+from benchmark.execution.setup_cache import (
+    archive_digest,
+    archive_name,
+    cache_entry,
+    verified_archive,
+    verified_wheels,
+    wheel_digest,
+    wheel_entry,
+)
 from benchmark.models.basket import BasketRecord
 from benchmark.persistence.storage import file_lock
 from benchmark.runtime.lifecycle import Stop
@@ -29,6 +37,61 @@ from benchmark.vcs.workspace import check_setup_source, prepare_workspace
 def _label(row: BasketRecord) -> str:
     """Keep concurrent messages identifiable and escape control characters in paths."""
     return f'{row.revisions.before[:12]} {row.workspace!a}'
+
+
+def _run_setup(
+    config: RunConfig,
+    sandbox: Sandbox,
+    cancel: threading.Event,
+    log: Path,
+    *arguments: str,
+    archive: Path | None = None,
+    wheels: Path | None = None,
+) -> float:
+    """Run the verified script with the same timeout and cancellation for each phase."""
+    agent = config.data.agent
+    assert agent.setup is not None
+    command = ['/bin/bash', '/benchmark-runtime/setup.sh', *arguments]
+    result = run_process(
+        sandbox.command(command, setup_archive=archive, wheels=wheels),
+        env=sandbox.environment(agent.env),
+        cwd=sandbox.source,
+        timeout=agent.setup.timeout_seconds,
+        grace=config.data.shutdown.grace_seconds,
+        cancel=cancel,
+        log=log,
+    )
+    check_cancelled(cancel)
+    if result.status != 'completed':
+        raise BenchmarkError('setup_failed', f'Setup {result.status}.', exit_code=1)
+    return result.duration_seconds
+
+
+def _wheels(config: RunConfig, sandbox: Sandbox, cancel: threading.Event, log: Path) -> Path | None:
+    """Let one worker fill the cache without mounting any task source."""
+    entry = wheel_entry(config, sandbox.python)
+    if entry is None:
+        return None
+    entry.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with file_lock(entry.with_suffix('.lock'), wait_forever=True, cancel=cancel):
+        existing = verified_wheels(entry)
+        if existing is not None:
+            print('  Reusing verified wheels.', flush=True)
+            return existing
+        with TemporaryDirectory(dir=entry.parent) as stage:
+            files = Path(stage) / 'files'
+            files.mkdir()
+            # The worker that downloads must start its build as clean as all other workers.
+            root = log.parent / 'download'
+            empty = replace(sandbox, source=files, cwd=files, home=root / 'home', runtime_files=root / 'runtime')
+            (empty.runtime_files / 'setup.sh').write_bytes(config.read_setup())
+            empty.prepare_python(bindings=config.data.agent.env, cancel=cancel)
+            elapsed = _run_setup(config, empty, cancel, log, '--download-wheels')
+            (Path(stage) / 'sha256').write_text(f'{entry.name} {wheel_digest(files)}')
+            check_cancelled(cancel)
+            Path(stage).rename(entry)
+        print(f'  Downloaded shared wheels in {elapsed:.2f} s.', flush=True)
+        return entry / 'files'
 
 
 def _check(
@@ -49,40 +112,35 @@ def _check(
     sandbox.preflight(cancel=cancel)
     agent = config.data.agent
     log = root / 'setup.log'
+    downloads = root / 'wheels.log'
     try:
         sandbox.prepare_python(bindings=agent.env, cancel=cancel)
         if agent.setup is None:
             return
         (sandbox.runtime_files / 'setup.sh').write_bytes(config.read_setup())
+        wheels = None
         if save:
+            wheels = _wheels(config, sandbox, cancel, downloads)
             (sandbox.runtime_files / 'save-setup').touch()
-        result = run_process(
-            sandbox.command(['/bin/bash', '/benchmark-runtime/setup.sh'], setup_archive=archive),
-            env=sandbox.environment(agent.env),
-            cwd=workspace.root,
-            timeout=agent.setup.timeout_seconds,
-            grace=config.data.shutdown.grace_seconds,
-            cancel=cancel,
-            log=log,
-        )
-        check_cancelled(cancel)
-        if result.status != 'completed':
-            raise BenchmarkError('setup_failed', f'Setup {result.status}.', exit_code=1)
+        elapsed = _run_setup(config, sandbox, cancel, log, archive=archive, wheels=wheels)
         sandbox.check_python(bindings=agent.env, cancel=cancel)
     except (BenchmarkError, ValueError) as error:
         if isinstance(error, BenchmarkError) and error.code not in ('setup_failed', 'python_preflight_failed'):
             raise
         logs = Path(mkdtemp(prefix='preflight-', dir=config.data.provisioning.cache_dir))
         sandbox.save_python_logs(logs)
-        if log.is_file():
-            shutil.copyfile(log, logs / log.name)
+        for path in (root / 'download/runtime').glob('python-*.log'):
+            shutil.copyfile(path, logs / f'download-{path.name}')
+        for path in (log, downloads):
+            if path.is_file():
+                shutil.copyfile(path, logs / path.name)
         if isinstance(error, BenchmarkError):
             raise BenchmarkError(error.code, f'{error.message} See {logs}.', exit_code=error.exit_code) from error
         raise BenchmarkError(
             'python_preflight_failed', f'Invalid Python probe output. See {logs}.', exit_code=1
         ) from error
     check_setup_source(workspace)
-    print(f'  {_label(row)} Setup completed in {result.duration_seconds:.2f} s.', flush=True)
+    print(f'  {_label(row)} Setup completed in {elapsed:.2f} s.', flush=True)
 
 
 def _prepare(config: RunConfig, row: BasketRecord, git: GitCache, python: PythonRuntime, bwrap: Path) -> None:

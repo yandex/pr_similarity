@@ -12,7 +12,8 @@ worker. The default benchmark profile is unchanged.
 
 ## Check the environment before signing in
 
-Start in `benchmark/`. On Ubuntu 24.04, install the build tools once.
+The pinned wheels require CPython 3.12 on Linux x86-64 with glibc 2.28
+or newer. Start in `benchmark/`. On Ubuntu 24.04, install the build tools once.
 
 ```bash
 sudo apt install python3 python3.12-venv python3.12-dev build-essential git bubblewrap pkg-config ca-certificates
@@ -54,7 +55,16 @@ the problem. Preflight keeps verified entries and discards unfinished builds.
 
 The example sets `agent.env.PRSIM_SETUP_CACHE` to `'1'` for gzip. For faster
 compression and extraction, install `zstd` on the host and set it to `'zstd'`.
-Set it to `'0'` to build from scratch. Choose the mode before starting a run.
+Set it to `'0'` to disable both the build and wheel caches. Choose the mode
+before starting a run.
+
+The example also sets `agent.env.PRSIM_SETUP_WHEELS` to `'1'`. On the first
+build, one worker downloads 23 pinned Python packages in a separate sandbox
+with an empty checkout and a private venv. Other builds with the same setup,
+environment and Python runtime can install those wheels across revisions.
+Pip verifies the hashes in the setup script on download and installation.
+Meson may still need the network. To cache only complete builds, set
+`PRSIM_SETUP_WHEELS` to `'0'`.
 
 A cold preflight builds pandas, saves the venv, source timestamps and Meson
 build, then tests a restore in a fresh sandbox. Only a successful restore
@@ -68,6 +78,8 @@ the cache. A hit mounts a single verified archive read-only for setup.
 The script extracts it inside the sandbox and repeats the import and pytest
 checks. Each attempt keeps its own writable files and fresh Git metadata.
 The agent has no mount of the archive or the cache directory.
+On a build miss, setup gets a read-only mount of the verified wheels when
+available. Otherwise the pandas script downloads dependencies as usual.
 
 Keep the cache private on the build machine. The key covers the source URL,
 before commit and tree, workspace, Python content, architecture, libc,
@@ -83,6 +95,11 @@ Other setup scripts can opt in using the same flag. When
 When `/benchmark-setup.tar.gz` exists, restore it instead. For zstd, use
 `$HOME/setup.tar.zst` and `/benchmark-setup.tar.zst`. Otherwise build normally.
 Keep Git metadata, credentials and transient state out of archives.
+
+Only enable `PRSIM_SETUP_WHEELS` for scripts that also handle
+`--download-wheels`. In that mode, write only regular `.whl` files to the
+empty `/repo` and exit. During a cold build, install from `/benchmark-wheels`
+if present. The directory is mounted only for setup.
 
 ## Run and compare
 

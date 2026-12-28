@@ -287,6 +287,11 @@ def load_config(path: Path, *, workers: int | None = None) -> RunConfig:
         raise BenchmarkError('invalid_tags', 'YAML tags must be nonempty strings without control characters.')
     directory = resolved.parent
     agent = settings.agent
+    if agent.setup is not None:
+        if agent.env.get('PRSIM_SETUP_CACHE', '0') not in ('0', '1', 'zstd'):
+            raise BenchmarkError('invalid_config', 'PRSIM_SETUP_CACHE accepts 0, 1 or zstd.')
+        if agent.env.get('PRSIM_SETUP_WHEELS', '0') not in ('0', '1'):
+            raise BenchmarkError('invalid_config', 'PRSIM_SETUP_WHEELS accepts 0 or 1.')
     overlap = set(agent.env) & set(agent.credentials)
     secret_env = any(re.search(r'(?:API_KEY|TOKEN|PASSWORD|SECRET)$', key) for key in agent.env)
     if overlap or secret_env or any(_reserved(key) for key in (*agent.env, *agent.credentials)):
