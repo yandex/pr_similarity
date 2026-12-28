@@ -5,11 +5,13 @@ import sys
 from pathlib import Path
 
 from benchmark.errors import OPERATION_ERRORS, BenchmarkError
+from benchmark.persistence.layout import artifact_path
 from benchmark.persistence.run_store import RunStore
 from benchmark.presentation.result import validate_report
 from benchmark.presentation.run_metrics import aggregate, displayed_amount
 from benchmark.presentation.task_measurements import build_task_measurements
 from benchmark.pricing.summary import CostEvidenceError
+from benchmark.validation.basket import load_basket
 
 
 def _values(metrics: dict) -> tuple[str, str, str]:
@@ -32,15 +34,22 @@ def show_history(output: Path) -> None:
     if not output.is_dir():
         raise BenchmarkError('invalid_output', 'History requires an existing OUTPUT directory.')
     groups: dict[str, list[tuple[str, ...]]] = {}
+    markers = ('run.json', 'report.json', '_meta/state.json')
     for path in sorted(output.iterdir(), reverse=True):
-        if path.is_symlink() or not path.is_dir():
-            continue
-        if not (path / 'run.json').is_file() and not (path / 'report.json').is_file():
-            continue
         name = path.name if path.name.isprintable() else ascii(path.name)
         try:
+            if path.is_symlink() or not path.is_dir():
+                continue
+            if not any(artifact_path(path, marker).is_file() for marker in markers):
+                continue
             store = RunStore.open(path)
             report = validate_report(store.snapshot())
+            basket = report.basket.sha256
+            if report.basket.partial:
+                frozen = load_basket(artifact_path(path, 'basket.json', must_exist=True))
+                if frozen.sha256 != basket:
+                    raise BenchmarkError('run_input_mismatch', 'Frozen basket changed while reading history.')
+                basket += f' (partial, {frozen.failed_count} failed, {frozen.rejected_count} rejected)'
             metrics = aggregate(report.tasks, measurements=build_task_measurements(store, report))
             values = _values(metrics)
         except (*OPERATION_ERRORS, CostEvidenceError):
@@ -51,9 +60,6 @@ def show_history(output: Path) -> None:
             status += ' (quota)'
         done = f'{report.summary.completed_tasks}/{report.summary.total_tasks}'
         scored = f"{metrics['scored_tasks']}/{metrics['selected_tasks']}"
-        basket = report.basket.sha256
-        if report.basket.partial:
-            basket += f' (partial, {report.basket.omitted_failed_count} omitted)'
         groups.setdefault(basket, []).append((status, done, scored, *values, name))
     if not groups:
         print('No readable runs found in OUTPUT.')
