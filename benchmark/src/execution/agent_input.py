@@ -145,13 +145,8 @@ def freeze_agent_input(directory: Path, config: RunConfig) -> ReportAgentInput:
     if bytes_sha256(content) != identity.instructions.sha256:
         raise BenchmarkError('resource_changed', 'Task instructions changed after config validation.')
     atomic_write(agent / 'task_instructions.txt', content)
-    setup = config.data.agent.setup
-    if setup is not None:
-        content = read_local_resource(Path(setup.script))
-        assert identity.setup is not None
-        if bytes_sha256(content) != identity.setup.sha256:
-            raise BenchmarkError('resource_changed', 'Setup resource changed after config validation.')
-        atomic_write(agent / 'setup.sh', content)
+    if config.data.agent.setup is not None:
+        atomic_write(agent / 'setup.sh', config.read_setup())
     write_json(agent / 'opencode.json', native, preserve_order=True)
     resources = []
     secrets = [os.environ.get(source, '') for source in config.data.agent.credentials.values()]

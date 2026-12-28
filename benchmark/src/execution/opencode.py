@@ -20,7 +20,7 @@ from benchmark.execution.provider_errors import classify_provider_error
 from benchmark.execution.sandbox import Sandbox
 from benchmark.execution.transcript import Transcript
 from benchmark.json_types import JsonObject
-from benchmark.local_resources import read_local_resource, require_regular_file
+from benchmark.local_resources import require_regular_file
 from benchmark.models.base import WireModel, json_value
 from benchmark.models.evidence import StreamReceipt
 from benchmark.models.report import ReportAgentInput, ReportError
@@ -176,11 +176,7 @@ class Invocation:
             },
         )
         if agent.setup is not None and self.run_directory is None:
-            content = read_local_resource(Path(agent.setup.script))
-            setup_identity = self.config.identity().setup
-            assert setup_identity is not None
-            if bytes_sha256(content) != setup_identity.sha256:
-                raise BenchmarkError('resource_changed', 'Setup script changed after config validation.', exit_code=1)
+            content = self.config.read_setup(exit_code=1)
             save_public(self.artifacts / 'setup.sh', content)
             atomic_write(self.sandbox.runtime_files / 'setup.sh', content)
         assert native is not None

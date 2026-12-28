@@ -185,6 +185,15 @@ class RunConfig:
         """Return a defensive copy of the frozen semantic inputs."""
         return self._identity.model_copy(deep=True)
 
+    def read_setup(self, *, exit_code: int = 2) -> bytes:
+        """Read the declared script only if it still matches the validated configuration."""
+        setup = self.data.agent.setup
+        assert setup is not None
+        content = read_local_resource(Path(setup.script))
+        if self._identity.setup is None or bytes_sha256(content) != self._identity.setup.sha256:
+            raise BenchmarkError('resource_changed', 'Setup changed after config validation.', exit_code=exit_code)
+        return content
+
     def credential_environment(self) -> dict[str, str]:
         """Read current bindings without retaining them in config or identity."""
         result = {}
