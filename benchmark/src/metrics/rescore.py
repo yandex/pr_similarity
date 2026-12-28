@@ -27,6 +27,11 @@ def _score_current(store: RunStore) -> list[ScoreItem]:
             continue
         assert selected.attempt is not None
         native = read_reference(store.directory, selected.seal, Seal)
+        if row.execution.status == 'not_started':
+            # An earlier rescore could have selected a score for setup changes alone.
+            if row.scoring.status == 'available':
+                items.append(ScoreItem(task_id=row.id, attempt_id=selected.attempt.id, scoring=native.task.scoring))
+            continue
         owned = {item.path: item for item in native.artifact_receipts}
         if manifest not in owned:
             raise BenchmarkError('triplet_receipt_missing', 'Native seal does not own the triplet manifest.')

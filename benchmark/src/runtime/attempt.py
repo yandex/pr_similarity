@@ -65,6 +65,7 @@ from benchmark.vcs.git import GitCache
 from benchmark.vcs.workspace import (
     FileState,
     capture_changes,
+    has_changes,
     prepare_workspace,
     revision_states,
 )
@@ -309,7 +310,7 @@ class _Attempt:
             self.command.add_secret(value)
         self.command.phase('setup', self.row.id)
         entry = cache_entry(self.config, self.basket_row, self.runtime.python)
-        archive = verified_archive(entry)
+        archive = verified_archive(entry, self.config)
         if entry is not None:
             action = 'hit, mounting verified archive' if archive is not None else 'miss, running cold setup'
             self.command.message(f'{self.label}: setup cache {action}')
@@ -322,8 +323,8 @@ class _Attempt:
                 raise BenchmarkError('operation_cancelled', 'Setup was cancelled.', exit_code=130)
             if result.status != 'completed':
                 raise BenchmarkError('setup_failed', 'Setup failed or timed out; see its separate log.', exit_code=1)
-        if archive is not None and capture_changes(self.workspace, []).diff:
-            raise BenchmarkError('setup_changed_source', 'Cached setup left changes in the source diff.', exit_code=1)
+        if entry is not None and has_changes(self.workspace):
+            raise BenchmarkError('setup_changed_source', 'Setup left changes in the source diff.', exit_code=1)
         python_evidence.before_agent = sandbox.check_python(cancel=self.stop, bindings=self.config.data.agent.env)
         write_json(self.artifacts / 'python.json', python_evidence)
         self.command.phase('config', self.row.id)

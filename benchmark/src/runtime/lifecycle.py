@@ -110,7 +110,11 @@ def native_policy(
     reasons = retry_reasons(row, retries.categories)
     if fatal:
         return 'retry_pending', reasons
-    if scoring_error is not None and row.artifacts.triplets_manifest is not None:
+    if (
+        scoring_error is not None
+        and row.artifacts.triplets_manifest is not None
+        and row.execution.status != 'not_started'
+    ):
         return 'interrupted', []
     if row.processing_status == 'interrupted' or row.execution.status == 'cancelled':
         return 'interrupted', []
