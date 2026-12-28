@@ -15,7 +15,7 @@ benchmark profile is unchanged.
 Start in `benchmark/`. On Ubuntu 24.04, install the build tools once.
 
 ```bash
-sudo apt install python3.12-venv python3.12-dev build-essential git bubblewrap pkg-config ca-certificates
+sudo apt install python3 python3.12-venv python3.12-dev build-essential git bubblewrap pkg-config ca-certificates
 make setup PYTHON=python3.12
 ```
 
@@ -36,6 +36,34 @@ A setup failure prints the path to its private log. No agent, scoring, OAuth
 profile, provider credentials or run directory is needed. A setup that relies
 on OpenCode, agent resources or secret bindings needs a separate integration
 check. Preflight cannot validate model access.
+
+## Reuse a build
+
+The example opts in with `agent.env.PRSIM_SETUP_CACHE` set to `'1'`. A cold
+preflight builds pandas, saves the private venv, source timestamps and Meson
+build, then tests a restore in a fresh sandbox. Only a successful restore
+publishes an archive. Repeating preflight verifies the saved build. Budget
+space for two working copies during verification and an archive per workspace.
+
+During `make run`, look for `setup cache hit` or `setup cache miss` in the
+terminal or `run.log`. A miss runs the usual setup. Only preflight writes
+the cache. A hit mounts a single verified archive read-only for setup.
+The script extracts it inside the sandbox and repeats the import and pytest
+checks. Each attempt keeps its own writable files and fresh Git metadata.
+The agent has no mount of the archive or the cache directory.
+
+Keep the cache private on the build machine. The key covers the source URL,
+before commit and tree, workspace, Python content, architecture, libc,
+setup identity and declared environment. After changing compilers, system
+libraries or remote dependencies, use a fresh `provisioning.cache_dir` and
+repeat preflight. Remove the cache setting to build from scratch in a new
+run. A changed environment requires a new run for resume compatibility.
+
+Other setup scripts can opt in using the same flag. When
+`/benchmark-runtime/save-setup` exists, write a regular file at
+`$HOME/setup.tar.gz` containing only reproducible build inputs and outputs.
+When `/benchmark-setup.tar.gz` exists, restore it instead. Otherwise build
+normally. Keep Git metadata, credentials and transient state out of archives.
 
 ## Run and compare
 

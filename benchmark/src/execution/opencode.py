@@ -269,14 +269,14 @@ class Invocation:
                 reason='Effective OpenCode config could not be dumped; see the diagnostic log.',
             )
 
-    def setup(self, cancel: threading.Event) -> ProcessResult | None:
+    def setup(self, cancel: threading.Event, *, archive: Path | None = None) -> ProcessResult | None:
         """Run the optional setup with its separate timeout and log."""
         setup = self.config.data.agent.setup
         if setup is None:
             return None
         assert self._environment is not None
         return run_process(
-            self.sandbox.command(['/bin/bash', '/benchmark-runtime/setup.sh']),
+            self.sandbox.command(['/bin/bash', '/benchmark-runtime/setup.sh'], setup_archive=archive),
             env=self._environment,
             cwd=self.sandbox.source,
             timeout=setup.timeout_seconds,

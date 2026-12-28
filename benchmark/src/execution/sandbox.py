@@ -54,7 +54,7 @@ class Sandbox:
         for name in ('config', 'cache', 'data', 'state'):
             (self.home / name).mkdir(exist_ok=True, mode=0o700)
 
-    def command(self, argv: list[str]) -> list[str]:
+    def command(self, argv: list[str], *, setup_archive: Path | None = None) -> list[str]:
         """Mount only approved system files, the before tree and attempt-private state."""
         args = [
             self.executable,
@@ -105,6 +105,8 @@ class Sandbox:
         )
         if self.python is not None:
             args.extend(python_mounts(self.python))
+        if setup_archive is not None:
+            args.extend(['--ro-bind', str(setup_archive), '/benchmark-setup.tar.gz'])
         metadata = self.source / '.git'
         if metadata.exists():
             # A fresh local root enables project detection without exporting original history.

@@ -195,7 +195,9 @@ def main() -> int:
                 'unsupported_parameter',
                 'Unsupported Make parameter: task selectors and literal credentials/owner are forbidden.',
             )
-        required = ('CONFIG', 'DATASET') if args.command in ('run', 'preflight') else ('CONFIG',) if args.command == 'auth' else ()
+        required = ('CONFIG',) if args.command == 'auth' else ()
+        if args.command in ('run', 'preflight'):
+            required = ('CONFIG', 'DATASET')
         for name in required:
             if 'PRSIM_BM_' + name in os.environ and not os.environ['PRSIM_BM_' + name].strip():
                 raise BenchmarkError('invalid_arguments', f'{name} must not be empty.')

@@ -34,6 +34,7 @@ agent:
       # instructions: [./agent-tdd.md]
       # For MCP/provider endpoint examples, see ../docs/configuration.md.
   timeout_seconds: 1800          # Agent time; excludes setup.
+  # See pandas-luna.yaml for opt-in setup caching with make preflight.
   setup: null                   # No setup script for the baseline.
   # To enable setup, replace null with this mapping:
   # setup:

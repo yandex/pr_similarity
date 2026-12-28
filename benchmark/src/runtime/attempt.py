@@ -18,6 +18,7 @@ from benchmark.execution.process import ProcessResult
 from benchmark.execution.provider_errors import ERROR_PRIORITY, FATAL_PROVIDER_CODES, classify_provider_error
 from benchmark.execution.provisioning import Runtime
 from benchmark.execution.sandbox import Sandbox
+from benchmark.execution.setup_cache import cache_entry, verified_archive
 from benchmark.execution.telemetry import capture_telemetry, unavailable_telemetry
 from benchmark.metrics.process import score_saved
 from benchmark.models.base import WireModel
@@ -307,7 +308,12 @@ class _Attempt:
         for value in self.invocation.secrets():
             self.command.add_secret(value)
         self.command.phase('setup', self.row.id)
-        result = self.invocation.setup(self.stop)
+        entry = cache_entry(self.config, self.basket_row, self.runtime.python)
+        archive = verified_archive(entry)
+        if entry is not None:
+            action = 'hit, mounting verified archive' if archive is not None else 'miss, running cold setup'
+            self.command.message(f'{self.label}: setup cache {action}')
+        result = self.invocation.setup(self.stop, archive=archive)
         self.row.setup = _process_data(result, skipped=result is None)
         if result is not None:
             self.row.artifacts.setup_log = (self.logs / 'setup.log').relative_to(self.run_dir).as_posix()
@@ -316,6 +322,8 @@ class _Attempt:
                 raise BenchmarkError('operation_cancelled', 'Setup was cancelled.', exit_code=130)
             if result.status != 'completed':
                 raise BenchmarkError('setup_failed', 'Setup failed or timed out; see its separate log.', exit_code=1)
+        if archive is not None and capture_changes(self.workspace, []).diff:
+            raise BenchmarkError('setup_changed_source', 'Cached setup left changes in the source diff.', exit_code=1)
         python_evidence.before_agent = sandbox.check_python(cancel=self.stop, bindings=self.config.data.agent.env)
         write_json(self.artifacts / 'python.json', python_evidence)
         self.command.phase('config', self.row.id)

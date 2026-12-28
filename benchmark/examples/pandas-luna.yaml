@@ -28,4 +28,6 @@ agent:
   retries:
     max_retries: 1
     categories: []
+  env:
+    PRSIM_SETUP_CACHE: '1'  # Remove to always build from scratch.
   credentials: {}
