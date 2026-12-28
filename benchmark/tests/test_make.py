@@ -56,6 +56,7 @@ def test_help_works_before_setup_without_expanding_user_values(tmp_path: Path) -
             'auth',
             'rescore',
             'reprice',
+            'history',
             'visualize',
             'publish',
             'test',

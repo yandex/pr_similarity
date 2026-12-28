@@ -3,6 +3,7 @@
 import copy
 import json
 import threading
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Literal, Protocol
@@ -284,6 +285,7 @@ class _Attempt:
             before_agent=None,
         )
         write_json(self.artifacts / 'python.json', python_evidence)
+        progress = self.command.progress
         self.invocation = Invocation(
             self.config,
             sandbox,
@@ -295,6 +297,11 @@ class _Attempt:
             run_directory=self.run_dir,
             agent_input=self.agent_input,
             on_quota=self.quota_stop,
+            on_activity=(
+                partial(progress.task_activity, self.row.id, self.attempt.sequence)
+                if progress is not None and progress.mode == 'tty'
+                else None
+            ),
         )
         self.prompt = self.invocation.prepare(self.row.agent_task)
         for value in self.invocation.secrets():

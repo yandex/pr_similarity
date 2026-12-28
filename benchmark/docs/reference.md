@@ -133,7 +133,9 @@ their previous policies. Reset hints are advisory; they do not authorize a retry
 PROGRESS defaults to auto: TTY creates a task row when work starts, then updates
 that row through preparing/setup/running/saving/scoring and retries. Ordinal,
 attempt and execution/scoring outcome remain visible; paths/hashes stay in files.
-Final rows freeze once. Active rows fit the viewport, with a hidden-task count.
+During execution a TTY row shows the number of completed OpenCode steps and
+the last tool name for this attempt. Tool input and output stay out of the
+progress display. Final rows freeze once. Active rows fit the viewport, with a hidden-task count.
 Redirected/plain output prints significant transitions and a five-second heartbeat;
 off keeps the final summary, warnings and errors. Counters use saved completed/total
 and active work. The summary shows total run time; each task row shows its own

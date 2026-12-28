@@ -12,6 +12,7 @@ import yaml
 from benchmark.config import load_config
 from benchmark.errors import BenchmarkError
 from benchmark.execution.opencode import EventTracker, Invocation
+from benchmark.execution.process import ProcessResult
 from benchmark.execution.sandbox import Sandbox
 from benchmark.execution.transcript import Transcript
 from benchmark.persistence.storage import read_json
@@ -253,6 +254,8 @@ def test_invocation_routes_native_output_and_classifies_after_formatter_failure(
     native = [
         {'type': 'future', 'payload': 'retained'},
         {'type': 'text', 'sessionID': 'root', 'part': {'text': 'answer'}},
+        {'type': 'tool_use', 'part': {'tool': 'read', 'state': {'input': {'path': 'private'}}}},
+        {'type': 'step_finish'},
         {'type': 'error', 'sessionID': 'root', 'error': {'name': 'APIError', 'data': {'statusCode': 401}}},
     ]
     script = (
@@ -267,6 +270,7 @@ def test_invocation_routes_native_output_and_classifies_after_formatter_failure(
         raise ValueError('formatter failed')
 
     monkeypatch.setattr(Transcript, 'render_event', broken)
+    activity = []
     invocation = Invocation(
         load_config(path),
         sandbox,
@@ -274,6 +278,7 @@ def test_invocation_routes_native_output_and_classifies_after_formatter_failure(
         tmp_path / 'attempt',
         task_label='Task 003/100',
         attempt_sequence=2,
+        on_activity=lambda kind, tool: activity.append((kind, tool)),
     )
     invocation._environment = {}
     result, tracker = invocation.run(b'fixture prompt', threading.Event())
@@ -282,8 +287,29 @@ def test_invocation_routes_native_output_and_classifies_after_formatter_failure(
     assert tracker.root_session_id == 'root'
     assert 'transcript_failed' in result.warnings
     assert read_json(tmp_path / 'attempt/stream_receipt.json')['events_complete']
-    assert len((tmp_path / 'attempt/events.jsonl').read_text().splitlines()) == 3
+    assert len((tmp_path / 'attempt/events.jsonl').read_text().splitlines()) == len(native)
+    assert activity == [('tool_use', 'read'), ('step_finish', None)]
     assert '[stderr] diagnostic' in (tmp_path / 'attempt/runtime.log').read_text()
+
+
+def test_activity_observer_bounds_names_and_cannot_change_stream_evidence(tmp_path: Path) -> None:
+    """Malformed names, credentials and display failures stay out of terminal updates."""
+    activity = []
+
+    def observe(kind: str, tool: str | None) -> None:
+        activity.append((kind, tool))
+        if kind == 'step_finish':
+            raise RuntimeError('broken observer')
+
+    transcript = Transcript(tmp_path, EventTracker(), secrets=['hidden'], on_activity=observe)
+    for tool in ('hidden', 'read\x1b[1m', 'x' * 65, 123, 'doc.search-2'):
+        transcript.accept('stdout', json.dumps({'type': 'tool_use', 'part': {'tool': tool}}))
+    transcript.accept('stdout', '{"type":"step_finish"}')
+    transcript.accept('stdout', '{"type":"step_finish"}')
+    receipt = transcript.finish(ProcessResult('completed', 0, 1))
+    assert activity == [('tool_use', None)] * 4 + [('tool_use', 'doc.search-2'), ('step_finish', None)]
+    assert receipt.events_count == 7 and receipt.events_complete and receipt.transcript_complete
+    assert receipt.warnings == []
 
 
 def test_conflicting_session_identity_is_unknown_without_losing_errors() -> None:

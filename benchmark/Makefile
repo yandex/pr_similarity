@@ -46,7 +46,7 @@ test:
 
 smoke:
 	@test -x "$${PRSIM_BM_VENV_PYTHON}" || { printf '%s\n' 'Run make setup first'; exit 2; }
-	@"$${PRSIM_BM_VENV_PYTHON}" -m pytest tests/test_bin_projection.py tests/test_package.py tests/test_config.py tests/test_agent_input.py tests/test_run_store.py tests/test_storage.py tests/test_basket.py::test_frozen_basket_without_golden_diff tests/test_workspace.py::test_source_contains_only_before_with_fresh_root tests/test_workspace.py::test_capture_tracked_untracked_empty_and_ignore tests/test_workspace.py::test_excluded_reference_stays_missed tests/test_scoring.py tests/test_metric_preflight.py tests/test_provisioning.py tests/test_auth.py tests/test_process.py tests/test_opencode.py tests/test_native_errors.py tests/test_quota_stop.py tests/test_sandbox.py tests/test_python_runtime.py tests/test_python_lifecycle.py tests/test_runner.py tests/test_rescore.py tests/test_make.py tests/test_telemetry.py tests/test_pricing.py tests/test_repricing.py tests/test_commands.py tests/test_progress.py tests/test_archive.py tests/test_publish.py tests/test_publication_progress.py tests/test_visualize.py tests/test_visualize_data.py tests/test_score_process.py tests/test_score_resume.py
+	@"$${PRSIM_BM_VENV_PYTHON}" -m pytest tests/test_bin_projection.py tests/test_package.py tests/test_config.py tests/test_agent_input.py tests/test_run_store.py tests/test_storage.py tests/test_basket.py::test_frozen_basket_without_golden_diff tests/test_workspace.py::test_source_contains_only_before_with_fresh_root tests/test_workspace.py::test_capture_tracked_untracked_empty_and_ignore tests/test_workspace.py::test_excluded_reference_stays_missed tests/test_scoring.py tests/test_metric_preflight.py tests/test_provisioning.py tests/test_auth.py tests/test_process.py tests/test_opencode.py tests/test_native_errors.py tests/test_quota_stop.py tests/test_sandbox.py tests/test_python_runtime.py tests/test_python_lifecycle.py tests/test_runner.py tests/test_rescore.py tests/test_make.py tests/test_telemetry.py tests/test_pricing.py tests/test_repricing.py tests/test_commands.py tests/test_progress.py tests/test_history.py tests/test_archive.py tests/test_publish.py tests/test_publication_progress.py tests/test_visualize.py tests/test_visualize_data.py tests/test_score_process.py tests/test_score_resume.py
 
 CONFIG ?= examples/full.yaml
 DATASET ?= basket.json
@@ -95,9 +95,9 @@ export PRSIM_BM_EXPECTED_PUBLICATION_SHA256 = $(value EXPECTED_PUBLICATION_SHA25
 _SUPPORTED_MAKE_VARIABLES := ADMIN_OVERWRITE_TOKEN_FILE ADMIN_OVERWRITE_TOKEN_ENV EXPECTED_PUBLICATION_SHA256 CONFIG DATASET OUTPUT RESUME RUN WORKERS LOG_LEVEL PROGRESS REPRICE PRICING AUTH_FLOW OPEN_BROWSER URL DRY_RUN OVERWRITE TOKEN_FILE TOKEN_ENV TOKEN_PROMPT PYTHON PACKAGE_INDEX_URL VENV_PYTHON
 export PRSIM_BM_UNSUPPORTED = $(foreach name,$(filter-out $(_SUPPORTED_MAKE_VARIABLES),$(.VARIABLES)),$(if $(filter command line,$(origin $(name))),$(name)))
 
-.PHONY: run rescore reprice auth visualize publish
+.PHONY: run rescore reprice auth visualize history publish
 
-run rescore reprice auth visualize publish:
+run rescore reprice auth visualize history publish:
 	@test -x "$${PRSIM_BM_VENV_PYTHON}" || { printf '%s\n' 'Run make setup first'; exit 2; }
 	@"$${PRSIM_BM_VENV_PYTHON}" -m benchmark $@
 
@@ -119,6 +119,7 @@ help:
 	  '  make auth         Log in to ChatGPT subscription OAuth using CONFIG' \
 	  '  make rescore      Recompute quality from saved triplets; requires RUN' \
 	  '  make reprice      Recompute API-equivalent cost; requires RUN and PRICING' \
+	  '  make history      Compare saved runs in OUTPUT (default: ./output)' \
 	  '  make visualize    Write local report.html; requires RUN' \
 	  '  make publish      Validate/archive a run and upload to URL; DRY_RUN=1 skips upload' \
 	  '  make test         Run the offline test suite' \

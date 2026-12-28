@@ -3,6 +3,7 @@
 import json
 import os
 import re
+from collections.abc import Callable
 from pathlib import Path
 from typing import Protocol
 
@@ -38,10 +39,12 @@ class Transcript:
         model: str | None = None,
         output_limit: int = 2000,
         secrets: list[str] | None = None,
+        on_activity: Callable[[str, str | None], None] | None = None,
     ) -> None:
         """Create live logs, retaining only counters and completeness metadata."""
         self.directory, self.tracker = directory, tracker
         self.output_limit = output_limit
+        self.on_activity = on_activity
         self.secrets = sorted({value for value in secrets or [] if value}, key=len, reverse=True)
         self.warnings: list[str] = []
         self.events_count = 0
@@ -133,6 +136,16 @@ class Transcript:
         except Exception:
             # No formatter exception may disable later error or session classification.
             self._warn('transcript_failed')
+        kind = value.get('type')
+        if self.on_activity is not None and isinstance(kind, str) and kind in ('step_finish', 'tool_use'):
+            part = value.get('part')
+            tool = part.get('tool') if isinstance(part, dict) else None
+            name = tool if isinstance(tool, str) and re.fullmatch(r'[A-Za-z0-9_.-]{1,64}', tool) else None
+            try:
+                self.on_activity(kind, name)
+            except Exception:
+                # Disable a broken display without changing stream receipts or evidence.
+                self.on_activity = None
 
     def render_event(self, event: JsonObject, raw_line: int | None) -> None:
         """Render text and tool actions; unrecognized event types stay in JSONL."""

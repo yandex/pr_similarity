@@ -63,6 +63,12 @@ agent inputs when resuming.
 
 ## Results
 
+In a terminal, each active task shows its phase, elapsed time, completed
+OpenCode steps and last tool. Compare saved runs from the same basket with
+`make history OUTPUT=./output`. The table groups runs by basket hash and uses
+the [local report defaults](docs/results.md). A dash marks an unavailable
+value. With partial token counts, ≥ marks a lower bound and ≤ an upper bound.
+
 Open `report.json` for the saved results, or create a browser report:
 
 ```bash

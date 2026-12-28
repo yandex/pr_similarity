@@ -12,6 +12,7 @@ from benchmark.errors import OPERATION_ERRORS, BenchmarkError
 from benchmark.execution.auth import native_login
 from benchmark.execution.provisioning import provision_opencode
 from benchmark.metrics.rescore import rescore
+from benchmark.presentation.history import show_history
 from benchmark.presentation.report import read_report
 from benchmark.presentation.visualize import visualize
 from benchmark.pricing.operations import reprice
@@ -56,6 +57,8 @@ def parser() -> argparse.ArgumentParser:
     auth = commands.add_parser('auth')
     auth.add_argument('--config', type=Path, default=env('CONFIG') or 'config.yaml')
     auth.add_argument('--flow', choices=('headless', 'browser'), default=env('AUTH_FLOW') or 'headless')
+    history = commands.add_parser('history')
+    history.add_argument('--output', type=Path, default=env('OUTPUT') or './output')
     view = commands.add_parser('visualize')
     view.add_argument('--run', type=Path, default=env('RUN'))
     view.add_argument('--open-browser', choices=('0', '1'), default=env('OPEN_BROWSER') or '0')
@@ -75,7 +78,7 @@ def parser() -> argparse.ArgumentParser:
     upload.add_argument('--token-env', default=env('TOKEN_ENV'))
     upload.add_argument('--token-prompt', choices=('0', '1'), default=env('TOKEN_PROMPT') or '0')
     upload.add_argument('--progress', choices=('auto', 'plain', 'off'), default=env('PROGRESS') or 'auto')
-    for sub in (launch, price, score, auth, view, upload):
+    for sub in (launch, price, score, auth, history, view, upload):
         sub.add_argument(
             '--log-level', choices=('DEBUG', 'INFO', 'WARNING', 'ERROR'), default=env('LOG_LEVEL') or 'INFO'
         )
@@ -144,6 +147,9 @@ def dispatch(args: argparse.Namespace) -> int:
             timeout=config.data.provisioning.download_timeout_seconds,
         )
         return native_login(runtime.binary, Path(config.data.agent.auth.profile), flow=args.flow)
+    if args.command == 'history':
+        show_history(args.output)
+        return 0
     if args.command == 'visualize':
         return _view(args)
     if args.command == 'publish':

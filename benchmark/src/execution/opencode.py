@@ -107,6 +107,7 @@ class Invocation:
     tracker: EventTracker | None = field(default=None, init=False)
     effective_provider: str | None = None
     effective_captured: bool = False
+    on_activity: Callable[[str, str | None], None] | None = None
 
     @property
     def oauth_openai(self) -> bool:
@@ -306,6 +307,7 @@ class Invocation:
             attempt_sequence=self.attempt_sequence,
             model=model,
             secrets=self.secrets(),
+            on_activity=self.on_activity,
         )
 
         def started() -> None:
